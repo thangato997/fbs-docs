@@ -1,0 +1,5328 @@
+openapi: 3.0.3
+info:
+  title: Flight Booking System (FBS) API
+  version: 1.0.0
+  description: |
+    RESTful API Contract cho hệ thống Website Đặt vé Máy bay (Spring Boot 3.x).
+    Hỗ trợ import trực tiếp vào Swagger UI, Swagger Editor và Postman.
+
+    Quy ước chung:
+    - Mọi JSON response (ngoại trừ file nhị phân PDF/XLSX/CSV) sử dụng envelope chuẩn:
+      `{ success: boolean, data?: object, error?: object, meta: ResponseMeta }`.
+    - Thời gian lưu trữ và truyền tải dạng ISO-8601 UTC (`Z`), đồng thời các endpoint hiển thị hành trình cung cấp thêm giờ địa phương sân bay (`localTime`, `timezoneLabel`, `dayOffset`) theo quy tắc BR-14.
+    - Tiền tệ mặc định là `VND` (làm tròn hàng đơn vị).
+servers:
+  - url: http://localhost:8080/api/v1
+    description: Local Spring Boot Development Server
+  - url: https://api.fbs-web.vn/api/v1
+    description: Production Server
+
+tags:
+  - name: Auth
+    description: Đăng ký, đăng nhập, OTP, OAuth2 và khôi phục mật khẩu (SCR-08)
+  - name: Member
+    description: Hồ sơ thành viên, hành khách đã lưu và lịch sử đặt vé (SCR-09, SCR-10)
+  - name: Flights
+    description: Tìm kiếm chuyến bay, lịch giá rẻ, Fare Rules và Re-pricing (SCR-01, SCR-02, SCR-03)
+  - name: Booking
+    description: Sơ đồ ghế, dịch vụ bổ trợ, voucher và tạo đơn đặt chỗ (SCR-04, SCR-05, SCR-06)
+  - name: Payment & Ticketing
+    description: Khởi tạo thanh toán, Webhook IPN, trạng thái xuất vé, E-Ticket PDF và VAT (SCR-06, SCR-07)
+  - name: Manage My Booking
+    description: Tra cứu PNR, mua thêm dịch vụ, xác nhận IROPS, hoàn/đổi vé (SCR-11, SCR-12, SCR-13)
+  - name: Admin & CSKH
+    description: Dashboard, xử lý đơn lỗi, duyệt hoàn/đổi, quản lý lịch bay và báo cáo (ADM-01 đến ADM-11)
+
+components:
+  securitySchemes:
+    BearerAuth:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+    BookingAccessToken:
+      type: apiKey
+      in: header
+      name: X-Booking-Token
+      description: Token ngắn hạn (30 phút) trả về sau khi tra cứu PNR thành công tại SCR-11.
+
+  parameters:
+    IdempotencyKey:
+      name: Idempotency-Key
+      in: header
+      required: true
+      description: UUIDv4 duy nhất cho mỗi giao dịch tài chính/đặt chỗ (BR-10).
+      schema:
+        type: string
+        format: uuid
+        example: 550e8400-e29b-41d4-a716-446655440000
+    AcceptLanguage:
+      name: Accept-Language
+      in: header
+      required: false
+      schema:
+        type: string
+        enum: [vi, en]
+        default: vi
+
+  schemas:
+    # ==================== COMMON & ENVELOPE ====================
+    ResponseMeta:
+      type: object
+      required: [timestamp, requestId]
+      properties:
+        timestamp:
+          type: string
+          format: date-time
+          example: "2026-12-10T09:30:00Z"
+        requestId:
+          type: string
+          example: req_9f8e7d6c5b
+
+    PageMeta:
+      type: object
+      required: [page, size, totalElements, totalPages]
+      properties:
+        page:
+          type: integer
+          example: 0
+        size:
+          type: integer
+          example: 20
+        totalElements:
+          type: integer
+          format: int64
+          example: 42
+        totalPages:
+          type: integer
+          example: 3
+
+    BaseSuccessResponse:
+      type: object
+      required: [success, meta]
+      properties:
+        success:
+          type: boolean
+          example: true
+        meta:
+          $ref: '#/components/schemas/ResponseMeta'
+
+    ErrorDetail:
+      type: object
+      properties:
+        field:
+          type: string
+          example: passengers[0].passportExpiry
+        reason:
+          type: string
+          example: Hộ chiếu phải còn hạn tối thiểu 6 tháng tính từ ngày kết thúc hành trình.
+
+    ApiErrorResponse:
+      type: object
+      required: [success, error, meta]
+      properties:
+        success:
+          type: boolean
+          example: false
+        error:
+          type: object
+          required: [code, message]
+          properties:
+            code:
+              type: string
+              enum:
+                - VALIDATION_FAILED
+                - PASSENGER_AGE_MISMATCH
+                - PASSPORT_EXPIRY_INVALID
+                - EXIT_ROW_RESTRICTED
+                - VOUCHER_INVALID
+                - UNAUTHORIZED
+                - TOKEN_EXPIRED
+                - FORBIDDEN
+                - BOOKING_NOT_FOUND
+                - PRICE_CHANGED
+                - OUT_OF_SEATS
+                - SEAT_ALREADY_LOCKED
+                - IDEMPOTENCY_CONFLICT
+                - TTL_EXPIRED
+                - REFUND_NOT_ALLOWED
+                - EXCHANGE_NOT_ALLOWED
+                - VAT_WINDOW_EXPIRED
+                - ACCOUNT_LOCKED
+                - RATE_LIMIT_EXCEEDED
+            message:
+              type: string
+            details:
+              type: array
+              items:
+                $ref: '#/components/schemas/ErrorDetail'
+        meta:
+          $ref: '#/components/schemas/ResponseMeta'
+
+    RepriceConflictResponse:
+      type: object
+      required: [success, error, meta]
+      properties:
+        success:
+          type: boolean
+          example: false
+        error:
+          type: object
+          required: [code, message]
+          properties:
+            code:
+              type: string
+              enum: [PRICE_CHANGED, OUT_OF_SEATS]
+              example: PRICE_CHANGED
+            message:
+              type: string
+              example: Giá vé chặng SGN → HAN (VN 214 · Eco Standard) đã thay đổi từ 1.690.000 ₫ thành 1.890.000 ₫.
+            repriceChange:
+              type: object
+              nullable: true
+              description: Có giá trị khi code = PRICE_CHANGED để UI hiển thị Popup xác nhận giá mới (SCR-03).
+              properties:
+                oldTotalAmount:
+                  type: number
+                  example: 1690000
+                newTotalAmount:
+                  type: number
+                  example: 1890000
+                priceDifference:
+                  type: number
+                  example: 200000
+                newRepriceToken:
+                  type: string
+                  example: rp_new_987654
+                expiresAt:
+                  type: string
+                  format: date-time
+        meta:
+          $ref: '#/components/schemas/ResponseMeta'
+
+    # ==================== ENUMS ====================
+    BookingStatus:
+      type: string
+      enum:
+        - DRAFT
+        - PENDING_PAYMENT
+        - PAID_PENDING_TICKET
+        - TICKETED
+        - TICKETING_FAILED
+        - LATE_PAYMENT
+        - EXPIRED
+        - CANCELLED
+        - SCHEDULE_CHANGED
+        - CHANGE_REQUESTED
+        - EXCHANGED
+        - REFUND_REQUESTED
+        - REFUNDED
+
+    CabinClass:
+      type: string
+      enum: [ECONOMY, PREMIUM_ECONOMY, BUSINESS, FIRST]
+
+    PassengerType:
+      type: string
+      enum: [ADT, CHD, INF]
+
+    PassengerTitle:
+      type: string
+      enum: [MR, MS, MRS, MSTR, MISS]
+
+    PaymentMethod:
+      type: string
+      enum: [VNPAY_QR, MOMO, ZALOPAY, SHOPEEPAY, NAPAS_ATM, CARD_INTL]
+
+    FlightOperationalStatus:
+      type: string
+      enum: [ON_TIME, DELAYED, CANCELLED, DEPARTED]
+
+    # ==================== AUTH SCHEMAS ====================
+    LoginRequest:
+      type: object
+      required: [identifier, password]
+      properties:
+        identifier:
+          type: string
+          example: an.nguyen@email.com
+        password:
+          type: string
+          format: password
+          example: Password@123
+        rememberMe:
+          type: boolean
+          default: false
+
+    RegisterRequest:
+      type: object
+      required: [email, phone, fullName, password]
+      properties:
+        email:
+          type: string
+          format: email
+          example: an.nguyen@email.com
+        phone:
+          type: string
+          example: "0909888684"
+        fullName:
+          type: string
+          example: Nguyễn Văn An
+        password:
+          type: string
+          minLength: 8
+
+    OtpChallengeData:
+      type: object
+      required: [identifier, maskedDestination, channel, otpExpiresInSeconds, otpExpiresAt, resendAvailableInSeconds, maxAttemptsPerHour, attemptsRemainingInHour]
+      properties:
+        identifier:
+          type: string
+          example: "0909888684"
+        maskedDestination:
+          type: string
+          example: "0909***684"
+        channel:
+          type: string
+          enum: [SMS, EMAIL]
+          example: SMS
+        otpExpiresInSeconds:
+          type: integer
+          example: 180
+        otpExpiresAt:
+          type: string
+          format: date-time
+        resendAvailableInSeconds:
+          type: integer
+          example: 60
+        maxAttemptsPerHour:
+          type: integer
+          example: 5
+        attemptsRemainingInHour:
+          type: integer
+          example: 4
+
+    UserSummary:
+      type: object
+      required: [id, email, fullName, role, status, loyaltyPoints]
+      properties:
+        id:
+          type: integer
+          format: int64
+          example: 1001
+        email:
+          type: string
+          format: email
+          example: an.nguyen@email.com
+        phone:
+          type: string
+          nullable: true
+          example: "0909888684"
+        fullName:
+          type: string
+          example: Nguyễn Văn An
+        role:
+          type: string
+          enum: [MEMBER, CS_STAFF, OPS_ADMIN, SUPER_ADMIN]
+          example: MEMBER
+        status:
+          type: string
+          enum: [PENDING_VERIFY, ACTIVE, LOCKED, DISABLED]
+          example: ACTIVE
+        loyaltyTier:
+          type: string
+          example: Hạng Vàng
+        loyaltyPoints:
+          type: integer
+          example: 2450
+
+    AuthTokenData:
+      type: object
+      required: [accessToken, tokenType, expiresIn, user]
+      properties:
+        accessToken:
+          type: string
+          example: eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9...
+        refreshToken:
+          type: string
+          example: rt_8f7a6d5c4b3a2910
+        tokenType:
+          type: string
+          example: Bearer
+        expiresIn:
+          type: integer
+          description: Thời hạn access token (giây)
+          example: 3600
+        isNewUser:
+          type: boolean
+          description: Hữu ích cho luồng OAuth2 lần đầu.
+          example: false
+        user:
+          $ref: '#/components/schemas/UserSummary'
+
+    ForgotPasswordData:
+      type: object
+      required: [maskedEmail, expiresInSeconds, message]
+      properties:
+        maskedEmail:
+          type: string
+          example: "an.***@email.com"
+        expiresInSeconds:
+          type: integer
+          example: 900
+        message:
+          type: string
+          example: Đã gửi liên kết đặt lại mật khẩu (hiệu lực 15 phút).
+
+    SimpleMessageData:
+      type: object
+      required: [message]
+      properties:
+        message:
+          type: string
+          example: Thao tác thành công.
+
+    # ==================== MEMBER SCHEMAS ====================
+    MemberProfileData:
+      type: object
+      required: [id, email, fullName, role, status, loyaltyTier, loyaltyPoints, activePriceAlertsCount, availableVouchersCount, createdAt]
+      properties:
+        id:
+          type: integer
+          format: int64
+          example: 1001
+        email:
+          type: string
+          format: email
+          example: an.nguyen@email.com
+        phone:
+          type: string
+          nullable: true
+          example: "0909888684"
+        fullName:
+          type: string
+          example: Nguyễn Văn An
+        role:
+          type: string
+          enum: [MEMBER, CS_STAFF, OPS_ADMIN, SUPER_ADMIN]
+        status:
+          type: string
+          enum: [PENDING_VERIFY, ACTIVE, LOCKED, DISABLED]
+        loyaltyTier:
+          type: string
+          example: Hạng Vàng
+        loyaltyPoints:
+          type: integer
+          example: 2450
+        activePriceAlertsCount:
+          type: integer
+          example: 2
+        availableVouchersCount:
+          type: integer
+          example: 3
+        createdAt:
+          type: string
+          format: date-time
+
+    UpdateMemberProfileRequest:
+      type: object
+      required: [fullName]
+      properties:
+        fullName:
+          type: string
+          minLength: 2
+          maxLength: 120
+          example: Nguyễn Văn An
+        phone:
+          type: string
+          nullable: true
+          example: "0909888684"
+
+    SavedPassengerItem:
+      type: object
+      required: [id, title, lastName, firstName, fullNameIata, passengerType, gender, dob, nationality]
+      properties:
+        id:
+          type: integer
+          format: int64
+          example: 501
+        title:
+          $ref: '#/components/schemas/PassengerTitle'
+        lastName:
+          type: string
+          example: NGUYEN
+        firstName:
+          type: string
+          example: VAN AN
+        fullNameIata:
+          type: string
+          example: NGUYEN VAN AN
+        passengerType:
+          $ref: '#/components/schemas/PassengerType'
+        gender:
+          type: string
+          enum: [MALE, FEMALE, OTHER]
+          example: MALE
+        dob:
+          type: string
+          format: date
+          example: "1995-08-15"
+        nationality:
+          type: string
+          example: VN
+        documentType:
+          type: string
+          enum: [CCCD, PASSPORT, BIRTH_CERT]
+          example: PASSPORT
+        documentNumber:
+          type: string
+          nullable: true
+          example: C9812345
+        passportExpiry:
+          type: string
+          format: date
+          nullable: true
+          example: "2031-05-20"
+        isPassportValid6Months:
+          type: boolean
+          nullable: true
+          example: true
+        loyaltyCardNumber:
+          type: string
+          nullable: true
+          example: VN90123456
+
+    SavePassengerRequest:
+      type: object
+      required: [title, lastName, firstName, gender, dob, nationality]
+      properties:
+        title:
+          $ref: '#/components/schemas/PassengerTitle'
+        lastName:
+          type: string
+          pattern: "^[A-Z ]+$"
+          example: NGUYEN
+        firstName:
+          type: string
+          pattern: "^[A-Z ]+$"
+          example: VAN AN
+        gender:
+          type: string
+          enum: [MALE, FEMALE, OTHER]
+          example: MALE
+        dob:
+          type: string
+          format: date
+          example: "1995-08-15"
+        nationality:
+          type: string
+          minLength: 2
+          maxLength: 2
+          example: VN
+        documentType:
+          type: string
+          enum: [CCCD, PASSPORT, BIRTH_CERT]
+          default: PASSPORT
+        documentNumber:
+          type: string
+          nullable: true
+          example: C9812345
+        passportExpiry:
+          type: string
+          format: date
+          nullable: true
+          example: "2031-05-20"
+        loyaltyCardNumber:
+          type: string
+          nullable: true
+
+    MemberBookingItem:
+      type: object
+      required: [bookingId, pnrCode, status, statusLabel, routeSummary, flightNumber, departureLocal, departureDateLabel, timezoneLabel, grandTotal, currency, availableActions]
+      properties:
+        bookingId:
+          type: integer
+          format: int64
+          example: 90012
+        pnrCode:
+          type: string
+          example: VX8K9P
+        status:
+          $ref: '#/components/schemas/BookingStatus'
+        statusLabel:
+          type: string
+          example: Đã xuất vé
+        routeSummary:
+          type: string
+          example: SGN → HAN
+        flightNumber:
+          type: string
+          example: VN 214
+        airlineCode:
+          type: string
+          example: VN
+        departureLocal:
+          type: string
+          example: "07:00"
+        departureDateLabel:
+          type: string
+          example: "10/12/2026"
+        departureTimeUtc:
+          type: string
+          format: date-time
+        timezoneLabel:
+          type: string
+          example: GMT+7
+        passengerCount:
+          type: integer
+          example: 1
+        grandTotal:
+          type: number
+          example: 2265000
+        currency:
+          type: string
+          example: VND
+        ttlExpiresAt:
+          type: string
+          format: date-time
+          nullable: true
+        availableActions:
+          type: array
+          items:
+            type: string
+            enum: [MANAGE_BOOKING, CONTINUE_PAYMENT, DOWNLOAD_ETICKET]
+          example: [MANAGE_BOOKING]
+
+    MemberBookingsData:
+      type: object
+      required: [tabCounts, items, pagination]
+      properties:
+        tabCounts:
+          type: object
+          required: [UPCOMING, COMPLETED, CANCELLED]
+          properties:
+            UPCOMING:
+              type: integer
+              example: 2
+            COMPLETED:
+              type: integer
+              example: 4
+            CANCELLED:
+              type: integer
+              example: 1
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/MemberBookingItem'
+        pagination:
+          $ref: '#/components/schemas/PageMeta'
+
+    # ==================== FLIGHTS SCHEMAS ====================
+    AirportItem:
+      type: object
+      required: [id, codeIata, cityName, airportName, countryCode, timezone, displayLabel, isDomestic]
+      properties:
+        id:
+          type: integer
+          format: int64
+          example: 1
+        codeIata:
+          type: string
+          example: SGN
+        cityName:
+          type: string
+          example: TP. Hồ Chí Minh
+        airportName:
+          type: string
+          example: Sân bay Quốc tế Tân Sơn Nhất
+        countryCode:
+          type: string
+          example: VN
+        timezone:
+          type: string
+          example: Asia/Ho_Chi_Minh
+        timezoneLabel:
+          type: string
+          example: GMT+7
+        displayLabel:
+          type: string
+          example: TP.HCM (SGN)
+        isDomestic:
+          type: boolean
+          example: true
+
+    FlightSearchRequest:
+      type: object
+      required: [tripType, segments, passengers, cabinClass]
+      properties:
+        tripType:
+          type: string
+          enum: [ONE_WAY, ROUND_TRIP, MULTI_CITY]
+          example: ROUND_TRIP
+        segments:
+          type: array
+          minItems: 1
+          maxItems: 5
+          items:
+            type: object
+            required: [origin, destination, departDate]
+            properties:
+              origin:
+                type: string
+                minLength: 3
+                maxLength: 3
+                example: SGN
+              destination:
+                type: string
+                minLength: 3
+                maxLength: 3
+                example: HAN
+              departDate:
+                type: string
+                format: date
+                example: "2026-12-10"
+        passengers:
+          type: object
+          required: [adult, child, infant]
+          properties:
+            adult:
+              type: integer
+              minimum: 1
+              maximum: 9
+              example: 1
+            child:
+              type: integer
+              minimum: 0
+              maximum: 8
+              example: 0
+            infant:
+              type: integer
+              minimum: 0
+              maximum: 9
+              example: 0
+        cabinClass:
+          $ref: '#/components/schemas/CabinClass'
+        directOnly:
+          type: boolean
+          default: false
+        filters:
+          type: object
+          properties:
+            airlineCodes:
+              type: array
+              items:
+                type: string
+            maxStops:
+              type: integer
+              minimum: 0
+              maximum: 2
+            departureTimeSlots:
+              type: array
+              items:
+                type: string
+                enum: [EARLY_MORNING, MORNING, AFTERNOON, EVENING]
+            priceRange:
+              type: object
+              properties:
+                min:
+                  type: number
+                max:
+                  type: number
+        sortBy:
+          type: string
+          enum: [PRICE_ASC, DURATION_ASC, DEPARTURE_ASC, DEPARTURE_DESC]
+          default: PRICE_ASC
+        page:
+          type: integer
+          default: 0
+        size:
+          type: integer
+          default: 20
+
+    AirportEndpointInfo:
+      type: object
+      required: [airportCode, cityName, airportName, localDateTime, displayTime, timezoneLabel, dayOffset]
+      properties:
+        airportCode:
+          type: string
+          example: SGN
+        cityName:
+          type: string
+          example: TP. Hồ Chí Minh
+        airportName:
+          type: string
+          example: Tân Sơn Nhất
+        terminal:
+          type: string
+          nullable: true
+          example: T1
+        localDateTime:
+          type: string
+          example: "2026-12-10T07:00:00+07:00"
+        utcDateTime:
+          type: string
+          format: date-time
+          example: "2026-12-10T00:00:00Z"
+        displayTime:
+          type: string
+          example: "07:00"
+        displayDate:
+          type: string
+          example: "T5, 10/12/2026"
+        timezoneLabel:
+          type: string
+          example: GMT+7
+        dayOffset:
+          type: integer
+          description: "0 nếu đến cùng ngày, 1 nếu sang ngày hôm sau (+1 ngày)"
+          example: 0
+
+    FlightSegmentSummary:
+      type: object
+      required: [flightId, flightNumber, airlineCode, airlineName, aircraftModel, departure, arrival, durationMinutes]
+      properties:
+        flightId:
+          type: integer
+          format: int64
+          example: 10214
+        flightNumber:
+          type: string
+          example: VN 214
+        airlineCode:
+          type: string
+          example: VN
+        airlineName:
+          type: string
+          example: Vietnam Airlines
+        airlineLogoUrl:
+          type: string
+          nullable: true
+        aircraftModel:
+          type: string
+          example: Airbus A321
+        departure:
+          $ref: '#/components/schemas/AirportEndpointInfo'
+        arrival:
+          $ref: '#/components/schemas/AirportEndpointInfo'
+        durationMinutes:
+          type: integer
+          example: 130
+
+    FareHighlightItem:
+      type: object
+      required: [included, text]
+      properties:
+        included:
+          type: boolean
+          example: true
+        text:
+          type: string
+          example: Hành lý ký gửi 23kg
+
+    FareFamilyOption:
+      type: object
+      required: [fareClassId, classCode, fareFamilyName, cabinClass, isPopular, baseFare, taxAmount, surcharge, serviceFee, totalAllInPerAdult, totalAllInAllPassengers, seatsAvailable, carryOnKg, checkedBaggageKg, seatSelectionFree, refundable, exchangeable, highlights]
+      properties:
+        fareClassId:
+          type: integer
+          format: int64
+          example: 3002
+        classCode:
+          type: string
+          example: ECO_STANDARD
+        fareFamilyName:
+          type: string
+          example: Eco Standard
+        cabinClass:
+          $ref: '#/components/schemas/CabinClass'
+        isPopular:
+          type: boolean
+          example: true
+        baseFare:
+          type: number
+          example: 1450000
+        taxAmount:
+          type: number
+          example: 440000
+        surcharge:
+          type: number
+          example: 140000
+        serviceFee:
+          type: number
+          example: 60000
+        totalAllInPerAdult:
+          type: number
+          example: 2090000
+        totalAllInPerChild:
+          type: number
+          nullable: true
+          example: 1650000
+        totalAllInPerInfant:
+          type: number
+          nullable: true
+          example: 150000
+        totalAllInAllPassengers:
+          type: number
+          example: 2090000
+        currency:
+          type: string
+          example: VND
+        seatsAvailable:
+          type: integer
+          example: 18
+        carryOnKg:
+          type: integer
+          example: 12
+        checkedBaggageKg:
+          type: integer
+          example: 23
+        seatSelectionFree:
+          type: boolean
+          example: false
+        refundable:
+          type: boolean
+          example: true
+        refundFee:
+          type: number
+          nullable: true
+          example: 500000
+        exchangeable:
+          type: boolean
+          example: true
+        exchangeFee:
+          type: number
+          nullable: true
+          example: 360000
+        highlights:
+          type: array
+          items:
+            $ref: '#/components/schemas/FareHighlightItem'
+
+    FlightItineraryCard:
+      type: object
+      required: [itineraryId, segmentIndex, isInternational, airlineCode, airlineName, primaryFlightNumber, aircraftModel, departure, arrival, totalDurationMinutes, durationDisplay, stopsCount, stopSummaryText, lowestAllInPrice, currency, segments, fareFamilies]
+      properties:
+        itineraryId:
+          type: string
+          example: itin_vn214_20261210
+        segmentIndex:
+          type: integer
+          description: "0 = chặng đi, 1 = chặng về (hoặc chặng tiếp theo)"
+          example: 0
+        isInternational:
+          type: boolean
+          example: false
+        airlineCode:
+          type: string
+          example: VN
+        airlineName:
+          type: string
+          example: Vietnam Airlines
+        airlineLogoUrl:
+          type: string
+          nullable: true
+        primaryFlightNumber:
+          type: string
+          example: VN 214
+        aircraftModel:
+          type: string
+          example: Airbus A321
+        departure:
+          $ref: '#/components/schemas/AirportEndpointInfo'
+        arrival:
+          $ref: '#/components/schemas/AirportEndpointInfo'
+        totalDurationMinutes:
+          type: integer
+          example: 130
+        durationDisplay:
+          type: string
+          example: 2g 10p
+        stopsCount:
+          type: integer
+          example: 0
+        stopSummaryText:
+          type: string
+          example: Bay thẳng
+        layovers:
+          type: array
+          items:
+            type: object
+            properties:
+              airportCode:
+                type: string
+                example: DAD
+              airportName:
+                type: string
+                example: Đà Nẵng
+              durationMinutes:
+                type: integer
+                example: 95
+              meetsMct:
+                type: boolean
+                example: true
+        lowestAllInPrice:
+          type: number
+          example: 1690000
+        currency:
+          type: string
+          example: VND
+        segments:
+          type: array
+          items:
+            $ref: '#/components/schemas/FlightSegmentSummary'
+        fareFamilies:
+          type: array
+          items:
+            $ref: '#/components/schemas/FareFamilyOption'
+
+    FlightSearchFilterAggregations:
+      type: object
+      properties:
+        stops:
+          type: object
+          properties:
+            directMinPrice:
+              type: number
+              nullable: true
+              example: 1290000
+            oneStopMinPrice:
+              type: number
+              nullable: true
+              example: 1540000
+            twoPlusStopsMinPrice:
+              type: number
+              nullable: true
+              example: null
+        airlines:
+          type: array
+          items:
+            type: object
+            properties:
+              airlineCode:
+                type: string
+                example: VN
+              airlineName:
+                type: string
+                example: Vietnam Airlines
+              minPrice:
+                type: number
+                example: 1690000
+              flightCount:
+                type: integer
+                example: 12
+        priceRange:
+          type: object
+          properties:
+            min:
+              type: number
+              example: 1290000
+            max:
+              type: number
+              example: 4850000
+
+    FlightSearchData:
+      type: object
+      required: [segmentResults, filterAggregations, pagination]
+      properties:
+        segmentResults:
+          type: array
+          description: Danh sách kết quả theo từng chặng tìm kiếm (1 phần tử cho ONE_WAY, 2 cho ROUND_TRIP...).
+          items:
+            type: object
+            required: [segmentIndex, origin, destination, departDate, flights]
+            properties:
+              segmentIndex:
+                type: integer
+                example: 0
+              origin:
+                type: string
+                example: SGN
+              destination:
+                type: string
+                example: HAN
+              departDate:
+                type: string
+                format: date
+                example: "2026-12-10"
+              flights:
+                type: array
+                items:
+                  $ref: '#/components/schemas/FlightItineraryCard'
+        filterAggregations:
+          $ref: '#/components/schemas/FlightSearchFilterAggregations'
+        pagination:
+          $ref: '#/components/schemas/PageMeta'
+
+    FareCalendarData:
+      type: object
+      required: [origin, destination, month, currency, cachedAt, days]
+      properties:
+        origin:
+          type: string
+          example: SGN
+        destination:
+          type: string
+          example: HAN
+        month:
+          type: string
+          example: "2026-12"
+        currency:
+          type: string
+          example: VND
+        cachedAt:
+          type: string
+          format: date-time
+        days:
+          type: array
+          items:
+            type: object
+            required: [date, dayLabel, lowestAllInPrice, isCheapestInRange, hasFlights]
+            properties:
+              date:
+                type: string
+                format: date
+                example: "2026-12-10"
+              dayLabel:
+                type: string
+                example: T5, 10/12
+              lowestAllInPrice:
+                type: number
+                nullable: true
+                example: 1290000
+              isCheapestInRange:
+                type: boolean
+                example: true
+              hasFlights:
+                type: boolean
+                example: true
+
+    FareRulesData:
+      type: object
+      required: [flightId, fareClassId, classCode, fareFamilyName, cabinClass, baggage, refundPolicy, exchangePolicy, localizedSections]
+      properties:
+        flightId:
+          type: integer
+          format: int64
+          example: 10214
+        fareClassId:
+          type: integer
+          format: int64
+          example: 3002
+        classCode:
+          type: string
+          example: ECO_STANDARD
+        fareFamilyName:
+          type: string
+          example: Eco Standard
+        cabinClass:
+          $ref: '#/components/schemas/CabinClass'
+        baggage:
+          type: object
+          properties:
+            carryOnKg:
+              type: integer
+              example: 12
+            checkedBaggageKg:
+              type: integer
+              example: 23
+            carryOnNote:
+              type: string
+              example: 1 kiện xách tay tối đa 12kg
+            checkedBaggageNote:
+              type: string
+              example: 1 kiện ký gửi tối đa 23kg
+        refundPolicy:
+          type: object
+          properties:
+            allowed:
+              type: boolean
+              example: true
+            feeBefore24h:
+              type: number
+              example: 500000
+            feeWithin24h:
+              type: number
+              example: 500000
+            serviceFeeNonRefundable:
+              type: boolean
+              example: true
+            summaryText:
+              type: string
+              example: Hoàn vé chịu phí 500.000đ + phí dịch vụ không hoàn lại.
+        exchangePolicy:
+          type: object
+          properties:
+            allowed:
+              type: boolean
+              example: true
+            feeBeforeFlight:
+              type: number
+              example: 360000
+            minimumHoursBeforeDeparture:
+              type: integer
+              example: 3
+            fareDifferenceRule:
+              type: string
+              example: Thu chênh lệch giá vé nếu vé mới cao hơn; không hoàn phần chênh lệch âm.
+            summaryText:
+              type: string
+              example: Đổi vé chịu phí 360.000đ + chênh lệch giá vé (nếu có).
+        localizedSections:
+          type: array
+          items:
+            type: object
+            required: [title, rules]
+            properties:
+              title:
+                type: string
+                example: Điều kiện hoàn / hủy vé
+              rules:
+                type: array
+                items:
+                  type: string
+
+    RepriceRequest:
+      type: object
+      required: [selectedSegments, passengers]
+      properties:
+        selectedSegments:
+          type: array
+          items:
+            type: object
+            required: [flightId, fareClassId, quotedTotalAmount]
+            properties:
+              flightId:
+                type: integer
+                format: int64
+              fareClassId:
+                type: integer
+                format: int64
+              quotedTotalAmount:
+                type: number
+        passengers:
+          type: object
+          properties:
+            adult:
+              type: integer
+            child:
+              type: integer
+            infant:
+              type: integer
+
+    RepriceData:
+      type: object
+      required: [repriceToken, expiresAt, priceChanged, isInternational, segments, priceBreakdown]
+      properties:
+        repriceToken:
+          type: string
+          example: rp_xyz123
+        expiresAt:
+          type: string
+          format: date-time
+        priceChanged:
+          type: boolean
+          example: false
+        isInternational:
+          type: boolean
+          description: Nếu true, SCR-04 bắt buộc nhập số hộ chiếu & hạn hộ chiếu ≥ 6 tháng (BR-07).
+          example: false
+        segments:
+          type: array
+          items:
+            type: object
+            required: [flightId, fareClassId, fareFamilyName, flightNumber, airlineCode, airlineName, aircraftModel, departure, arrival, seatsAvailable]
+            properties:
+              flightId:
+                type: integer
+                format: int64
+                example: 10214
+              fareClassId:
+                type: integer
+                format: int64
+                example: 3002
+              fareFamilyName:
+                type: string
+                example: Eco Standard
+              flightNumber:
+                type: string
+                example: VN 214
+              airlineCode:
+                type: string
+                example: VN
+              airlineName:
+                type: string
+                example: Vietnam Airlines
+              aircraftModel:
+                type: string
+                example: Airbus A321
+              departure:
+                $ref: '#/components/schemas/AirportEndpointInfo'
+              arrival:
+                $ref: '#/components/schemas/AirportEndpointInfo'
+              seatsAvailable:
+                type: integer
+                example: 18
+        priceBreakdown:
+          type: object
+          required: [totalBaseFare, totalTaxAndSurcharge, totalServiceFee, totalAllInAmount, currency, passengerBreakdown]
+          properties:
+            totalBaseFare:
+              type: number
+              example: 1450000
+            totalTaxAndSurcharge:
+              type: number
+              example: 580000
+            totalServiceFee:
+              type: number
+              example: 60000
+            totalAllInAmount:
+              type: number
+              example: 2090000
+            currency:
+              type: string
+              example: VND
+            passengerBreakdown:
+              type: array
+              items:
+                type: object
+                properties:
+                  passengerType:
+                    $ref: '#/components/schemas/PassengerType'
+                  count:
+                    type: integer
+                    example: 1
+                  unitBaseFare:
+                    type: number
+                    example: 1450000
+                  unitTaxAndSurcharge:
+                    type: number
+                    example: 640000
+                  unitTotalAllIn:
+                    type: number
+                    example: 2090000
+
+    # ==================== BOOKING, SEAT MAP & ANCILLARY SCHEMAS ====================
+    SeatTileItem:
+      type: object
+      required: [seatNumber, column, cabinClass, seatType, extraFee, status, exitRowRestricted, lockedByCurrentSession]
+      properties:
+        seatNumber:
+          type: string
+          example: 12B
+        column:
+          type: string
+          example: B
+        cabinClass:
+          $ref: '#/components/schemas/CabinClass'
+        seatType:
+          type: string
+          enum: [STANDARD, EXTRA_LEGROOM, EXIT_ROW, FRONT]
+          example: STANDARD
+        extraFee:
+          type: number
+          example: 110000
+        status:
+          type: string
+          enum: [AVAILABLE, LOCKED, BOOKED, BLOCKED]
+          example: AVAILABLE
+        exitRowRestricted:
+          type: boolean
+          description: True nếu ghế thoát hiểm (cấm CHD, INF, người cao tuổi ≥ 60 theo FR-13).
+          example: false
+        lockedByCurrentSession:
+          type: boolean
+          example: false
+
+    SeatMapData:
+      type: object
+      required: [flightId, flightNumber, aircraftModel, cabinClass, lockDurationSeconds, currency, seatTypePrices, columns, rows]
+      properties:
+        flightId:
+          type: integer
+          format: int64
+          example: 10214
+        flightNumber:
+          type: string
+          example: VN 214
+        aircraftModel:
+          type: string
+          example: Airbus A321
+        cabinClass:
+          $ref: '#/components/schemas/CabinClass'
+        lockDurationSeconds:
+          type: integer
+          example: 30
+        currency:
+          type: string
+          example: VND
+        seatTypePrices:
+          type: object
+          properties:
+            STANDARD:
+              type: number
+              example: 110000
+            EXTRA_LEGROOM:
+              type: number
+              example: 250000
+            EXIT_ROW:
+              type: number
+              example: 250000
+            FRONT:
+              type: number
+              example: 180000
+        columns:
+          type: array
+          description: Thứ tự cột kèm AISLE để render lưới 2D.
+          items:
+            type: string
+          example: ["A", "B", "C", "AISLE", "D", "E", "F"]
+        rows:
+          type: array
+          items:
+            type: object
+            required: [rowNumber, rowLabel, isExitRow, seats]
+            properties:
+              rowNumber:
+                type: integer
+                example: 12
+              rowLabel:
+                type: string
+                example: Hàng 12
+              rowTag:
+                type: string
+                nullable: true
+                example: Tiêu chuẩn
+              isExitRow:
+                type: boolean
+                example: false
+              seats:
+                type: array
+                items:
+                  $ref: '#/components/schemas/SeatTileItem'
+
+    SeatHoldData:
+      type: object
+      required: [flightId, seatNumber, status, holdExpiresAt, holdDurationSeconds, extraFee]
+      properties:
+        flightId:
+          type: integer
+          format: int64
+          example: 10214
+        seatNumber:
+          type: string
+          example: 12B
+        status:
+          type: string
+          enum: [LOCKED]
+          example: LOCKED
+        holdExpiresAt:
+          type: string
+          format: date-time
+        holdDurationSeconds:
+          type: integer
+          example: 30
+        extraFee:
+          type: number
+          example: 110000
+
+    AncillaryCatalogData:
+      type: object
+      required: [flightId, currency, baggageOptions, mealOptions, insuranceOptions]
+      properties:
+        flightId:
+          type: integer
+          format: int64
+          example: 10214
+        currency:
+          type: string
+          example: VND
+        baggageOptions:
+          type: array
+          items:
+            type: object
+            required: [code, name, description, weightKg, price, eligiblePassengerTypes]
+            properties:
+              code:
+                type: string
+                example: BAG_20KG
+              name:
+                type: string
+                example: Hành lý ký gửi thêm (+20kg)
+              description:
+                type: string
+                example: Gói +20kg (Ngoài 23kg gói Standard)
+              weightKg:
+                type: integer
+                example: 20
+              price:
+                type: number
+                example: 280000
+              eligiblePassengerTypes:
+                type: array
+                items:
+                  $ref: '#/components/schemas/PassengerType'
+                example: [ADT, CHD]
+        mealOptions:
+          type: array
+          items:
+            type: object
+            required: [code, name, description, price, maxQuantityPerPassenger, available]
+            properties:
+              code:
+                type: string
+                example: MEAL_TERIYAKI
+              name:
+                type: string
+                example: Cơm gà Teriyaki + Nước ép trái cây
+              description:
+                type: string
+                example: Suất ăn nóng trên bay
+              dietaryTags:
+                type: array
+                items:
+                  type: string
+                example: [HOT_MEAL]
+              imageUrl:
+                type: string
+                nullable: true
+              price:
+                type: number
+                example: 120000
+              maxQuantityPerPassenger:
+                type: integer
+                example: 2
+              available:
+                type: boolean
+                example: true
+        insuranceOptions:
+          type: array
+          items:
+            type: object
+            required: [code, name, description, pricePerPassenger, eligiblePassengerTypes]
+            properties:
+              code:
+                type: string
+                example: INS_FLIGHT_CARE
+              name:
+                type: string
+                example: Bảo hiểm hàng không
+              description:
+                type: string
+                example: Bồi thường trễ/hủy chuyến & hành lý
+              pricePerPassenger:
+                type: number
+                example: 85000
+              policyUrl:
+                type: string
+                nullable: true
+              eligiblePassengerTypes:
+                type: array
+                items:
+                  $ref: '#/components/schemas/PassengerType'
+                example: [ADT, CHD]
+
+    VoucherValidationData:
+      type: object
+      required: [valid, promoCode, discountType, discountValue, discountAmount, finalAmount, message]
+      properties:
+        valid:
+          type: boolean
+          example: true
+        promoCode:
+          type: string
+          example: SANVE300
+        discountType:
+          type: string
+          enum: [FIXED, PERCENT]
+          example: FIXED
+        discountValue:
+          type: number
+          example: 300000
+        discountAmount:
+          type: number
+          example: 300000
+        finalAmount:
+          type: number
+          example: 2265000
+        message:
+          type: string
+          example: SANVE300 — Đã áp dụng giảm 300.000đ
+
+    CreateBookingRequest:
+      type: object
+      required: [repriceToken, contact, segments, passengers]
+      properties:
+        repriceToken:
+          type: string
+          example: rp_xyz123
+        contact:
+          type: object
+          required: [fullName, email, phone]
+          properties:
+            fullName:
+              type: string
+              example: Nguyen Van An
+            email:
+              type: string
+              format: email
+              example: an.nguyen@email.com
+            phone:
+              type: string
+              example: "0909888684"
+        segments:
+          type: array
+          items:
+            type: object
+            required: [flightId, fareClassId]
+            properties:
+              flightId:
+                type: integer
+                format: int64
+              fareClassId:
+                type: integer
+                format: int64
+        passengers:
+          type: array
+          minItems: 1
+          items:
+            type: object
+            required: [tempId, type, title, lastName, firstName, dob, nationality]
+            properties:
+              tempId:
+                type: string
+                example: pax_1
+              type:
+                $ref: '#/components/schemas/PassengerType'
+              title:
+                $ref: '#/components/schemas/PassengerTitle'
+              lastName:
+                type: string
+                pattern: "^[A-Z ]+$"
+                example: NGUYEN
+              firstName:
+                type: string
+                pattern: "^[A-Z ]+$"
+                example: VAN AN
+              dob:
+                type: string
+                format: date
+                example: "1995-08-15"
+              nationality:
+                type: string
+                example: VN
+              documentNumber:
+                type: string
+                nullable: true
+              passportExpiry:
+                type: string
+                format: date
+                nullable: true
+              accompanyingAdtTempId:
+                type: string
+                nullable: true
+              saveToProfile:
+                type: boolean
+                default: false
+        seatSelections:
+          type: array
+          items:
+            type: object
+            properties:
+              flightId:
+                type: integer
+                format: int64
+              passengerTempId:
+                type: string
+              seatNumber:
+                type: string
+                example: 12B
+        ancillaries:
+          type: array
+          items:
+            type: object
+            properties:
+              flightId:
+                type: integer
+                format: int64
+              passengerTempId:
+                type: string
+              ancillaryCode:
+                type: string
+                example: BAG_20KG
+        promoCode:
+          type: string
+          nullable: true
+          example: SANVE300
+
+    BookingPriceBreakdown:
+      type: object
+      required: [totalBaseFare, totalTaxAndSurcharge, totalServiceFee, totalAncillary, discountAmount, grandTotal, currency]
+      properties:
+        totalBaseFare:
+          type: number
+          example: 1450000
+        totalTaxAndSurcharge:
+          type: number
+          example: 580000
+        totalServiceFee:
+          type: number
+          example: 60000
+        totalSeatFee:
+          type: number
+          example: 110000
+        totalBaggageFee:
+          type: number
+          example: 280000
+        totalMealFee:
+          type: number
+          example: 0
+        totalInsuranceFee:
+          type: number
+          example: 85000
+        totalAncillary:
+          type: number
+          example: 475000
+        promoCode:
+          type: string
+          nullable: true
+          example: SANVE300
+        discountAmount:
+          type: number
+          example: 300000
+        grandTotal:
+          type: number
+          example: 2265000
+        currency:
+          type: string
+          example: VND
+
+    BookingCreatedData:
+      type: object
+      required: [bookingId, pnrCode, status, ttlExpiresAt, ttlRemainingSeconds, contact, segments, passengers, priceBreakdown]
+      properties:
+        bookingId:
+          type: integer
+          format: int64
+          example: 90012
+        pnrCode:
+          type: string
+          example: VX8K9P
+        status:
+          $ref: '#/components/schemas/BookingStatus'
+        ttlExpiresAt:
+          type: string
+          format: date-time
+        ttlRemainingSeconds:
+          type: integer
+          example: 900
+        contact:
+          type: object
+          required: [fullName, email, phone]
+          properties:
+            fullName:
+              type: string
+              example: Nguyen Van An
+            email:
+              type: string
+              example: an.nguyen@email.com
+            phone:
+              type: string
+              example: "0909888684"
+        segments:
+          type: array
+          items:
+            $ref: '#/components/schemas/FlightSegmentSummary'
+        passengers:
+          type: array
+          items:
+            type: object
+            required: [passengerId, type, title, lastName, firstName, fullNameIata]
+            properties:
+              passengerId:
+                type: integer
+                format: int64
+                example: 7001
+              type:
+                $ref: '#/components/schemas/PassengerType'
+              title:
+                $ref: '#/components/schemas/PassengerTitle'
+              lastName:
+                type: string
+                example: NGUYEN
+              firstName:
+                type: string
+                example: VAN AN
+              fullNameIata:
+                type: string
+                example: NGUYEN VAN AN
+              seats:
+                type: array
+                items:
+                  type: object
+                  properties:
+                    flightId:
+                      type: integer
+                      format: int64
+                    seatNumber:
+                      type: string
+                      example: 12B
+                    extraFee:
+                      type: number
+                      example: 110000
+        priceBreakdown:
+          $ref: '#/components/schemas/BookingPriceBreakdown'
+
+    # ==================== PAYMENT & TICKETING SCHEMAS ====================
+    VatInvoiceRequest:
+      type: object
+      required: [taxCode, companyName, address, email]
+      properties:
+        taxCode:
+          type: string
+          pattern: "^\\d{10}(-\\d{3})?$"
+          example: "0312456789"
+        companyName:
+          type: string
+          example: CONG TY TNHH CONG NGHE ABC
+        address:
+          type: string
+          example: 123 Nguyễn Huệ, Quận 1, TP. Hồ Chí Minh
+        email:
+          type: string
+          format: email
+          example: ketoan@abc-tech.vn
+
+    VatInvoiceData:
+      type: object
+      required: [pnrCode, taxCode, companyName, address, email, status, requestedAt]
+      properties:
+        pnrCode:
+          type: string
+          example: VX8K9P
+        taxCode:
+          type: string
+          example: "0312456789"
+        companyName:
+          type: string
+          example: CONG TY TNHH CONG NGHE ABC
+        address:
+          type: string
+          example: 123 Nguyễn Huệ, Quận 1, TP. Hồ Chí Minh
+        email:
+          type: string
+          format: email
+          example: ketoan@abc-tech.vn
+        status:
+          type: string
+          enum: [TAX_VERIFIED, REQUESTED, ISSUED]
+          example: TAX_VERIFIED
+        requestedAt:
+          type: string
+          format: date-time
+        deadlineAt:
+          type: string
+          format: date-time
+          description: Hạn cuối đăng ký xuất hóa đơn VAT (issuedAt + 72h theo BR-15).
+
+    InitiatePaymentRequest:
+      type: object
+      required: [bookingId, paymentMethod, returnUrl]
+      properties:
+        bookingId:
+          type: integer
+          format: int64
+          example: 90012
+        paymentMethod:
+          $ref: '#/components/schemas/PaymentMethod'
+        returnUrl:
+          type: string
+          format: uri
+          example: https://fbs-web.vn/booking/result/VX8K9P
+        vatInvoice:
+          type: object
+          properties:
+            required:
+              type: boolean
+            taxCode:
+              type: string
+              example: "0312456789"
+            companyName:
+              type: string
+            address:
+              type: string
+            email:
+              type: string
+              format: email
+
+    InitiatePaymentData:
+      type: object
+      required: [paymentId, transactionRef, bookingId, pnrCode, paymentMethod, amount, currency, status, ttlExpiresAt]
+      properties:
+        paymentId:
+          type: integer
+          format: int64
+          example: 88001
+        transactionRef:
+          type: string
+          example: TXN-992841
+        bookingId:
+          type: integer
+          format: int64
+          example: 90012
+        pnrCode:
+          type: string
+          example: VX8K9P
+        paymentMethod:
+          $ref: '#/components/schemas/PaymentMethod'
+        amount:
+          type: number
+          example: 2265000
+        currency:
+          type: string
+          example: VND
+        status:
+          type: string
+          enum: [PENDING, SUCCESS, FAILED]
+          example: PENDING
+        paymentUrl:
+          type: string
+          format: uri
+          nullable: true
+          description: URL redirect cổng thanh toán hoặc Iframe 3DS2.
+        qrCodeData:
+          type: string
+          nullable: true
+          description: Chuỗi EMVCo QR hoặc URL ảnh QR khi chọn VNPAY_QR / MOMO.
+        qrImageUrl:
+          type: string
+          format: uri
+          nullable: true
+        ttlExpiresAt:
+          type: string
+          format: date-time
+
+    WebhookAckData:
+      type: object
+      required: [received, transactionRef, bookingStatus]
+      properties:
+        received:
+          type: boolean
+          example: true
+        transactionRef:
+          type: string
+          example: TXN-992841
+        bookingStatus:
+          $ref: '#/components/schemas/BookingStatus'
+
+    IssuedTicketDetail:
+      type: object
+      required: [bookingPassengerId, bookingSegmentId, ticketNumber, passengerName, passengerType]
+      properties:
+        bookingPassengerId:
+          type: integer
+          format: int64
+          example: 7001
+        bookingSegmentId:
+          type: integer
+          format: int64
+          example: 6001
+        ticketNumber:
+          type: string
+          example: "7382194850123"
+        formattedTicketNumber:
+          type: string
+          example: "738-2194850123"
+        passengerName:
+          type: string
+          example: NGUYEN VAN AN
+        passengerType:
+          $ref: '#/components/schemas/PassengerType'
+        seatNumber:
+          type: string
+          nullable: true
+          example: 12B
+        seatTypeLabel:
+          type: string
+          nullable: true
+          example: Cửa sổ
+        includedBaggageKg:
+          type: integer
+          example: 23
+        extraBaggageKg:
+          type: integer
+          example: 20
+
+    BookingStatusData:
+      type: object
+      required: [bookingId, pnrCode, status, pollingIntervalSeconds]
+      properties:
+        bookingId:
+          type: integer
+          format: int64
+          example: 90012
+        pnrCode:
+          type: string
+          example: VX8K9P
+        status:
+          $ref: '#/components/schemas/BookingStatus'
+        pollingIntervalSeconds:
+          type: integer
+          description: Gợi ý chu kỳ auto-polling khi status = PAID_PENDING_TICKET (SCR-07).
+          example: 3
+        ttlExpiresAt:
+          type: string
+          format: date-time
+          nullable: true
+        ttlRemainingSeconds:
+          type: integer
+          nullable: true
+          example: 680
+        canRetryPayment:
+          type: boolean
+          example: false
+        lastPaymentFailureReason:
+          type: string
+          nullable: true
+          example: Giao dịch bị Ngân hàng từ chối (Sai mã OTP 3DS2 / Không đủ hạn mức).
+        ticketingFailureInfo:
+          type: object
+          nullable: true
+          description: Có giá trị khi status = TICKETING_FAILED (SCR-07).
+          properties:
+            transactionRef:
+              type: string
+              example: TXN-992841
+            slaMinutes:
+              type: integer
+              example: 30
+            supportHotline:
+              type: string
+              example: "1900 888 684"
+            reason:
+              type: string
+        contact:
+          type: object
+          properties:
+            email:
+              type: string
+              example: an.nguyen@email.com
+            maskedPhone:
+              type: string
+              example: "0909***888"
+        paymentSummary:
+          type: object
+          nullable: true
+          properties:
+            paymentMethod:
+              $ref: '#/components/schemas/PaymentMethod'
+            paymentMethodLabel:
+              type: string
+              example: VNPay QR
+            paidAmount:
+              type: number
+              example: 2265000
+            transactionRef:
+              type: string
+              example: TXN-992841
+            paidAt:
+              type: string
+              format: date-time
+        segments:
+          type: array
+          items:
+            allOf:
+              - $ref: '#/components/schemas/FlightSegmentSummary'
+              - type: object
+                properties:
+                  fareFamilyName:
+                    type: string
+                    example: Eco Standard
+                  stopsCount:
+                    type: integer
+                    example: 0
+                  segmentStatus:
+                    type: string
+                    example: Confirmed
+        tickets:
+          type: array
+          items:
+            $ref: '#/components/schemas/IssuedTicketDetail'
+        eTicketPdfUrl:
+          type: string
+          format: uri
+          nullable: true
+        qrVerificationPayload:
+          type: string
+          nullable: true
+        resendLimitPerHour:
+          type: integer
+          example: 3
+        resendCountThisHour:
+          type: integer
+          example: 0
+
+    # ==================== MANAGE MY BOOKING SCHEMAS ====================
+    BookingLookupRequest:
+      type: object
+      required: [pnrCode]
+      properties:
+        pnrCode:
+          type: string
+          pattern: "^[A-Z0-9]{6}$"
+          example: VX8K9P
+        lastName:
+          type: string
+          example: NGUYEN
+        email:
+          type: string
+          format: email
+
+    IropsAlertInfo:
+      type: object
+      required: [affectedFlightNumber, oldDepartureLocal, newDepartureLocal, delayMinutes, isOver4Hours, message, availableOptions]
+      properties:
+        affectedFlightNumber:
+          type: string
+          example: VN 214
+        oldDepartureLocal:
+          type: string
+          example: "07:00"
+        newDepartureLocal:
+          type: string
+          example: "11:30"
+        newArrivalLocal:
+          type: string
+          example: "13:40"
+        delayMinutes:
+          type: integer
+          example: 270
+        isOver4Hours:
+          type: boolean
+          example: true
+        message:
+          type: string
+          example: Chuyến bay VN 214 bị điều chỉnh giờ khởi hành từ 07:00 → 11:30 (chậm 4 giờ 30 phút).
+        availableOptions:
+          type: array
+          items:
+            type: string
+            enum: [CONFIRM_NEW_SCHEDULE, FREE_EXCHANGE, FULL_REFUND]
+
+    BookingEligibleActions:
+      type: object
+      required: [canDownloadEticket, canResendEticket, resendRemainingThisHour, canRegisterVat, canBuyAncillary, canExchange, canRefund]
+      properties:
+        canDownloadEticket:
+          type: boolean
+          example: true
+        canResendEticket:
+          type: boolean
+          example: true
+        resendRemainingThisHour:
+          type: integer
+          example: 3
+        canRegisterVat:
+          type: boolean
+          example: true
+        vatDeadlineAt:
+          type: string
+          format: date-time
+          nullable: true
+        canBuyAncillary:
+          type: boolean
+          example: true
+        ancillaryDisabledReason:
+          type: string
+          nullable: true
+        canExchange:
+          type: boolean
+          example: true
+        exchangeDisabledReason:
+          type: string
+          nullable: true
+        canRefund:
+          type: boolean
+          example: true
+        refundDisabledReason:
+          type: string
+          nullable: true
+
+    BookingLookupData:
+      type: object
+      required: [bookingToken, tokenExpiresInSeconds, bookingId, pnrCode, status, contact, segments, passengers, tickets, priceBreakdown, eligibleActions]
+      properties:
+        bookingToken:
+          type: string
+          description: Giá trị dùng cho header `X-Booking-Token` ở các API hậu mãi (hiệu lực 30 phút).
+          example: btk_eyJhbGciOiJIUzI1NiJ9...
+        tokenExpiresInSeconds:
+          type: integer
+          example: 1800
+        bookingId:
+          type: integer
+          format: int64
+          example: 90012
+        pnrCode:
+          type: string
+          example: VX8K9P
+        status:
+          $ref: '#/components/schemas/BookingStatus'
+        iropsAlert:
+          $ref: '#/components/schemas/IropsAlertInfo'
+        contact:
+          type: object
+          properties:
+            fullName:
+              type: string
+            email:
+              type: string
+            phone:
+              type: string
+        segments:
+          type: array
+          items:
+            allOf:
+              - $ref: '#/components/schemas/FlightSegmentSummary'
+              - type: object
+                properties:
+                  segmentId:
+                    type: integer
+                    format: int64
+                  fareFamilyName:
+                    type: string
+                    example: Eco Standard
+        passengers:
+          type: array
+          items:
+            type: object
+            properties:
+              passengerId:
+                type: integer
+                format: int64
+              type:
+                $ref: '#/components/schemas/PassengerType'
+              title:
+                $ref: '#/components/schemas/PassengerTitle'
+              fullNameIata:
+                type: string
+                example: NGUYEN VAN AN
+              dob:
+                type: string
+                format: date
+              seatNumber:
+                type: string
+                nullable: true
+                example: 12B
+              totalCheckedBaggageKg:
+                type: integer
+                example: 43
+              hasInsurance:
+                type: boolean
+                example: true
+        tickets:
+          type: array
+          items:
+            $ref: '#/components/schemas/IssuedTicketDetail'
+        priceBreakdown:
+          $ref: '#/components/schemas/BookingPriceBreakdown'
+        paymentSummary:
+          type: object
+          nullable: true
+          properties:
+            paymentMethod:
+              $ref: '#/components/schemas/PaymentMethod'
+            paymentMethodLabel:
+              type: string
+              example: VNPay QR
+            paidAmount:
+              type: number
+              example: 2265000
+            paidAt:
+              type: string
+              format: date-time
+        vatInvoice:
+          $ref: '#/components/schemas/VatInvoiceData'
+        eligibleActions:
+          $ref: '#/components/schemas/BookingEligibleActions'
+
+    ResendEticketRequest:
+      type: object
+      properties:
+        channels:
+          type: array
+          items:
+            type: string
+            enum: [EMAIL, SMS]
+          default: [EMAIL, SMS]
+
+    ResendEticketData:
+      type: object
+      required: [pnrCode, sentChannels, remainingAttemptsThisHour, limitPerHour]
+      properties:
+        pnrCode:
+          type: string
+          example: VX8K9P
+        sentChannels:
+          type: array
+          items:
+            type: string
+            enum: [EMAIL, SMS]
+          example: [EMAIL, SMS]
+        sentToEmail:
+          type: string
+          example: an.nguyen@email.com
+        sentToPhoneMasked:
+          type: string
+          example: "0909***888"
+        remainingAttemptsThisHour:
+          type: integer
+          example: 2
+        limitPerHour:
+          type: integer
+          example: 3
+
+    AddPostBookingAncillaryRequest:
+      type: object
+      required: [paymentMethod, returnUrl]
+      properties:
+        seatSelections:
+          type: array
+          items:
+            type: object
+            required: [bookingSegmentId, bookingPassengerId, seatNumber]
+            properties:
+              bookingSegmentId:
+                type: integer
+                format: int64
+              bookingPassengerId:
+                type: integer
+                format: int64
+              seatNumber:
+                type: string
+                example: 12B
+        ancillaries:
+          type: array
+          items:
+            type: object
+            required: [bookingSegmentId, bookingPassengerId, ancillaryCode]
+            properties:
+              bookingSegmentId:
+                type: integer
+                format: int64
+              bookingPassengerId:
+                type: integer
+                format: int64
+              ancillaryCode:
+                type: string
+                example: BAG_20KG
+        paymentMethod:
+          $ref: '#/components/schemas/PaymentMethod'
+        returnUrl:
+          type: string
+          format: uri
+
+    AddPostBookingAncillaryData:
+      type: object
+      required: [pnrCode, additionalAmount, currency, transactionRef]
+      properties:
+        pnrCode:
+          type: string
+          example: VX8K9P
+        additionalAmount:
+          type: number
+          example: 280000
+        currency:
+          type: string
+          example: VND
+        transactionRef:
+          type: string
+          example: TXN-ADD-10291
+        paymentUrl:
+          type: string
+          format: uri
+          nullable: true
+        qrCodeData:
+          type: string
+          nullable: true
+
+    IropsConfirmData:
+      type: object
+      required: [pnrCode, previousStatus, status, gdsReconfirmed, confirmedDepartureLocal, message]
+      properties:
+        pnrCode:
+          type: string
+          example: VX8K9P
+        previousStatus:
+          $ref: '#/components/schemas/BookingStatus'
+        status:
+          $ref: '#/components/schemas/BookingStatus'
+        gdsReconfirmed:
+          type: boolean
+          example: true
+        confirmedDepartureLocal:
+          type: string
+          example: "11:30 · 10/12/2026 (GMT+7)"
+        message:
+          type: string
+          example: Đã xác nhận lịch bay mới trên hệ thống GDS.
+
+    ExchangeQuoteRequest:
+      type: object
+      required: [bookingSegmentId, passengerIds, newFlightId, newFareClassId]
+      properties:
+        bookingSegmentId:
+          type: integer
+          format: int64
+          example: 6001
+        passengerIds:
+          type: array
+          minItems: 1
+          items:
+            type: integer
+            format: int64
+        newFlightId:
+          type: integer
+          format: int64
+          example: 10218
+        newFareClassId:
+          type: integer
+          format: int64
+          example: 3012
+
+    ExchangeQuoteData:
+      type: object
+      required: [quoteToken, expiresAt, pnrCode, isInvoluntaryIrops, oldFlightSummary, newFlightSummary, oldFareAmount, newFareAmount, fixedChangeFee, fareDifference, totalExchangeFee, currency]
+      properties:
+        quoteToken:
+          type: string
+          example: exq_88421a
+        expiresAt:
+          type: string
+          format: date-time
+        pnrCode:
+          type: string
+          example: VX8K9P
+        isInvoluntaryIrops:
+          type: boolean
+          example: false
+        oldFlightSummary:
+          type: string
+          example: "VN 214 · SGN → HAN · 07:00 10/12/2026 · Eco Standard"
+        newFlightSummary:
+          type: string
+          example: "VN 218 · SGN → HAN · 10:00 12/12/2026 · Eco Standard"
+        oldFareAmount:
+          type: number
+          example: 2090000
+        newFareAmount:
+          type: number
+          example: 2290000
+        fixedChangeFee:
+          type: number
+          example: 360000
+        fareDifference:
+          type: number
+          description: max(0, newFareAmount - oldFareAmount)
+          example: 200000
+        totalExchangeFee:
+          type: number
+          example: 560000
+        currency:
+          type: string
+          example: VND
+        note:
+          type: string
+          example: Nếu giá mới thấp hơn giá cũ, phần chênh lệch âm không được hoàn lại.
+
+    SubmitExchangeRequest:
+      type: object
+      required: [quoteToken]
+      properties:
+        quoteToken:
+          type: string
+          example: exq_88421a
+        paymentMethod:
+          $ref: '#/components/schemas/PaymentMethod'
+        returnUrl:
+          type: string
+          format: uri
+        reason:
+          type: string
+          nullable: true
+
+    ExchangeSubmittedData:
+      type: object
+      required: [requestId, pnrCode, requestType, status, totalExchangeFee, currency, routedToCsQueue]
+      properties:
+        requestId:
+          type: integer
+          format: int64
+          example: 40021
+        pnrCode:
+          type: string
+          example: VX8K9P
+        requestType:
+          type: string
+          enum: [EXCHANGE]
+          example: EXCHANGE
+        status:
+          type: string
+          enum: [PENDING, APPROVED_REFUNDING, COMPLETED, REJECTED]
+          example: COMPLETED
+        bookingStatus:
+          $ref: '#/components/schemas/BookingStatus'
+        totalExchangeFee:
+          type: number
+          example: 560000
+        currency:
+          type: string
+          example: VND
+        paymentUrl:
+          type: string
+          format: uri
+          nullable: true
+        newTicketNumbers:
+          type: array
+          items:
+            type: string
+          example: ["7382194859999"]
+        routedToCsQueue:
+          type: boolean
+          description: True nếu hãng không hỗ trợ auto-reissue và đã chuyển hàng đợi CSKH (SLA 30 phút).
+          example: false
+
+    RefundQuoteRequest:
+      type: object
+      properties:
+        passengerIds:
+          type: array
+          items:
+            type: integer
+            format: int64
+        segmentIds:
+          type: array
+          items:
+            type: integer
+            format: int64
+        isInvoluntary:
+          type: boolean
+          default: false
+
+    RefundQuoteData:
+      type: object
+      required: [pnrCode, isInvoluntaryIrops, originalPaidAmount, airlinePenaltyFee, systemServiceFee, estimatedRefundAmount, refundMethodLabel, estimatedProcessingDays, currency]
+      properties:
+        pnrCode:
+          type: string
+          example: VX8K9P
+        isInvoluntaryIrops:
+          type: boolean
+          example: false
+        originalPaidAmount:
+          type: number
+          example: 2090000
+        airlinePenaltyFee:
+          type: number
+          example: 500000
+        systemServiceFee:
+          type: number
+          description: Phí dịch vụ không hoàn lại trong hoàn tự nguyện (BR-12), bằng 0 khi IROPS.
+          example: 100000
+        estimatedRefundAmount:
+          type: number
+          example: 1490000
+        refundMethodLabel:
+          type: string
+          example: VNPay QR
+        estimatedProcessingDays:
+          type: string
+          example: 7–15 ngày làm việc
+        currency:
+          type: string
+          example: VND
+
+    SubmitRefundRequest:
+      type: object
+      required: [reasonCode, reasonDetail]
+      properties:
+        reasonCode:
+          type: string
+          enum: [VOLUNTARY_PERSONAL_PLAN, IROPS_CANCEL_OR_DELAY, MEDICAL_EMERGENCY, OTHER]
+          example: VOLUNTARY_PERSONAL_PLAN
+        reasonDetail:
+          type: string
+          minLength: 5
+          example: Thay đổi kế hoạch công tác cá nhân.
+        isInvoluntary:
+          type: boolean
+          default: false
+        passengerIds:
+          type: array
+          items:
+            type: integer
+            format: int64
+        attachmentUrls:
+          type: array
+          description: Danh sách URL tài liệu chứng minh (PDF/JPG ≤ 5MB) nếu hoàn bất khả kháng.
+          items:
+            type: string
+            format: uri
+
+    RefundSubmittedData:
+      type: object
+      required: [refundRequestId, pnrCode, bookingStatus, requestStatus, estimatedRefundAmount, currency, submittedAt]
+      properties:
+        refundRequestId:
+          type: integer
+          format: int64
+          example: 40022
+        pnrCode:
+          type: string
+          example: VX8K9P
+        bookingStatus:
+          $ref: '#/components/schemas/BookingStatus'
+        requestStatus:
+          type: string
+          enum: [PENDING, APPROVED_REFUNDING, COMPLETED, REJECTED]
+          example: PENDING
+        estimatedRefundAmount:
+          type: number
+          example: 1490000
+        currency:
+          type: string
+          example: VND
+        submittedAt:
+          type: string
+          format: date-time
+
+    # ==================== ADMIN & CSKH SCHEMAS ====================
+    AdminDashboardSummaryData:
+      type: object
+      required: [gmvToday, gmvChangePercent, netRevenueToday, netMarginPercent, ticketsIssuedToday, conversionRatePercent, exceptionQueueCount, failureRatePercentThisHour, slaAlertThresholdPercent, pendingRefundExchangeCount, reconciliationDiscrepancyCount, topRoutes]
+      properties:
+        gmvToday:
+          type: number
+          example: 4820000000
+        gmvChangePercent:
+          type: number
+          example: 18.4
+        netRevenueToday:
+          type: number
+          example: 312500000
+        netMarginPercent:
+          type: number
+          example: 6.48
+        ticketsIssuedToday:
+          type: integer
+          example: 2148
+        conversionRatePercent:
+          type: number
+          example: 4.8
+        exceptionQueueCount:
+          type: integer
+          example: 3
+        failureRatePercentThisHour:
+          type: number
+          example: 0.42
+        slaAlertThresholdPercent:
+          type: number
+          example: 1.0
+        pendingRefundExchangeCount:
+          type: integer
+          example: 5
+        reconciliationDiscrepancyCount:
+          type: integer
+          example: 1
+        currency:
+          type: string
+          example: VND
+        topRoutes:
+          type: array
+          items:
+            type: object
+            properties:
+              origin:
+                type: string
+                example: SGN
+              destination:
+                type: string
+                example: HAN
+              bookingsCount:
+                type: integer
+                example: 640
+              revenue:
+                type: number
+                example: 1380000000
+        refreshedAt:
+          type: string
+          format: date-time
+
+    AdminBookingItem:
+      type: object
+      required: [bookingId, pnrCode, contactFullName, contactEmail, contactPhone, routeSummary, flightNumber, departureTime, grandTotal, currency, status, createdAt]
+      properties:
+        bookingId:
+          type: integer
+          format: int64
+          example: 90012
+        pnrCode:
+          type: string
+          example: VX8K9P
+        contactFullName:
+          type: string
+          example: NGUYEN VAN AN
+        contactEmail:
+          type: string
+          example: an.nguyen@email.com
+        contactPhone:
+          type: string
+          example: "0909888684"
+        routeSummary:
+          type: string
+          example: SGN → HAN
+        flightNumber:
+          type: string
+          example: VN 214
+        departureTime:
+          type: string
+          format: date-time
+        grandTotal:
+          type: number
+          example: 2265000
+        currency:
+          type: string
+          example: VND
+        status:
+          $ref: '#/components/schemas/BookingStatus'
+        ticketNumbers:
+          type: array
+          items:
+            type: string
+          example: ["7382194850123"]
+        createdAt:
+          type: string
+          format: date-time
+
+    AdminBookingsPageData:
+      type: object
+      required: [items, pagination]
+      properties:
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/AdminBookingItem'
+        pagination:
+          $ref: '#/components/schemas/PageMeta'
+
+    ExceptionQueueItem:
+      type: object
+      required: [bookingId, pnrCode, leadPassengerName, routeSummary, amount, currency, reason, createdMinutesAgo, slaDeadlineMinutes, slaBreached, status, availableActions]
+      properties:
+        bookingId:
+          type: integer
+          format: int64
+          example: 90015
+        pnrCode:
+          type: string
+          example: VX9M2K
+        leadPassengerName:
+          type: string
+          example: LE MINH TUAN
+        routeSummary:
+          type: string
+          example: SGN → HAN
+        amount:
+          type: number
+          example: 1890000
+        currency:
+          type: string
+          example: VND
+        reason:
+          type: string
+          example: GDS Timeout · 12 phút trước
+        createdMinutesAgo:
+          type: integer
+          example: 12
+        slaDeadlineMinutes:
+          type: integer
+          example: 30
+        slaBreached:
+          type: boolean
+          example: false
+        status:
+          $ref: '#/components/schemas/BookingStatus'
+        availableActions:
+          type: array
+          items:
+            type: string
+            enum: [RETRY_ISSUE, MANUAL_TICKET, FORCE_REFUND, APPROVE_REFUND_API]
+          example: [RETRY_ISSUE, MANUAL_TICKET, FORCE_REFUND]
+
+    ManualTicketRequest:
+      type: object
+      required: [externalPnrCode, tickets, note]
+      properties:
+        externalPnrCode:
+          type: string
+          pattern: "^[A-Z0-9]{6}$"
+          example: VN7K2M
+        tickets:
+          type: array
+          minItems: 1
+          items:
+            type: object
+            required: [bookingPassengerId, bookingSegmentId, ticketNumber]
+            properties:
+              bookingPassengerId:
+                type: integer
+                format: int64
+                example: 7005
+              bookingSegmentId:
+                type: integer
+                format: int64
+                example: 6005
+              ticketNumber:
+                type: string
+                pattern: "^[0-9]{13}$"
+                example: "7382194859901"
+        note:
+          type: string
+          minLength: 10
+          example: Đã xuất vé thủ công trực tiếp trên hệ thống Amadeus GDS cho khách LE MINH TUAN.
+
+    ManualTicketResultData:
+      type: object
+      required: [bookingId, pnrCode, status, tickets, eTicketSent, auditLogId]
+      properties:
+        bookingId:
+          type: integer
+          format: int64
+          example: 90015
+        pnrCode:
+          type: string
+          example: VN7K2M
+        status:
+          $ref: '#/components/schemas/BookingStatus'
+        tickets:
+          type: array
+          items:
+            $ref: '#/components/schemas/IssuedTicketDetail'
+        eTicketSent:
+          type: boolean
+          example: true
+        auditLogId:
+          type: integer
+          format: int64
+          example: 55012
+
+    ForceRefundRequest:
+      type: object
+      required: [refundReason, note]
+      properties:
+        refundReason:
+          type: string
+          enum: [TICKETING_FAILED, LATE_PAYMENT, IROPS]
+          example: LATE_PAYMENT
+        note:
+          type: string
+          minLength: 10
+          example: IPN về sau khi đơn EXPIRED (BR-13), thực hiện hoàn tiền 100% về ví MoMo.
+
+    ForceRefundResultData:
+      type: object
+      required: [bookingId, pnrCode, status, refundAmount, currency, gatewayRefundRef, auditLogId]
+      properties:
+        bookingId:
+          type: integer
+          format: int64
+          example: 90016
+        pnrCode:
+          type: string
+          example: VX4P7Q
+        status:
+          $ref: '#/components/schemas/BookingStatus'
+        refundAmount:
+          type: number
+          example: 1450000
+        currency:
+          type: string
+          example: VND
+        gatewayRefundRef:
+          type: string
+          example: RF-MOMO-88219
+        auditLogId:
+          type: integer
+          format: int64
+          example: 55013
+
+    AuditTimelineEntry:
+      type: object
+      required: [timestamp, actorRole, action, summary]
+      properties:
+        timestamp:
+          type: string
+          format: date-time
+        timeDisplay:
+          type: string
+          example: "16:10"
+        actorRole:
+          type: string
+          example: IPN
+        action:
+          type: string
+          example: PAYMENT_WEBHOOK_OK
+        summary:
+          type: string
+          example: VNPay Webhook HMAC OK · 2.265.000 ₫
+
+    AdminRefundExchangeItem:
+      type: object
+      required: [id, bookingId, pnrCode, passengerName, requestType, isInvoluntary, totalPaidAmount, airlinePenaltyFee, systemServiceFee, proposedRefundAmount, status, reason, createdAt]
+      properties:
+        id:
+          type: integer
+          format: int64
+          example: 40022
+        bookingId:
+          type: integer
+          format: int64
+          example: 90012
+        pnrCode:
+          type: string
+          example: VX8K9P
+        passengerName:
+          type: string
+          example: NGUYEN VAN AN
+        requestType:
+          type: string
+          enum: [REFUND, EXCHANGE]
+          example: REFUND
+        isInvoluntary:
+          type: boolean
+          example: true
+        totalPaidAmount:
+          type: number
+          example: 2265000
+        airlinePenaltyFee:
+          type: number
+          example: 0
+        systemServiceFee:
+          type: number
+          example: 0
+        proposedRefundAmount:
+          type: number
+          example: 2265000
+        exchangeFeeAmount:
+          type: number
+          nullable: true
+          example: 560000
+        newFlightSummary:
+          type: string
+          nullable: true
+          example: Đổi VN 218
+        status:
+          type: string
+          enum: [PENDING, APPROVED_REFUNDING, COMPLETED, REJECTED]
+          example: PENDING
+        reason:
+          type: string
+        attachmentUrls:
+          type: array
+          items:
+            type: string
+            format: uri
+        auditTimeline:
+          type: array
+          items:
+            $ref: '#/components/schemas/AuditTimelineEntry'
+        createdAt:
+          type: string
+          format: date-time
+
+    AdminRefundExchangeQueueData:
+      type: object
+      required: [tabCounts, items, pagination]
+      properties:
+        tabCounts:
+          type: object
+          required: [pending, irops, approved]
+          properties:
+            pending:
+              type: integer
+              example: 5
+            irops:
+              type: integer
+              example: 2
+            approved:
+              type: integer
+              example: 14
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/AdminRefundExchangeItem'
+        pagination:
+          $ref: '#/components/schemas/PageMeta'
+
+    RefundDecisionRequest:
+      type: object
+      required: [decision, note]
+      properties:
+        decision:
+          type: string
+          enum: [APPROVE, REJECT]
+        confirmedRefundAmount:
+          type: number
+          description: Bước 2 xác nhận lại số tiền hoàn để chống sai sót (ADM-04).
+          example: 2265000
+        note:
+          type: string
+          minLength: 10
+          example: Xác nhận chuyến VN 214 delay > 4h30 theo IROPS.
+
+    RefundDecisionResultData:
+      type: object
+      required: [requestId, bookingId, pnrCode, decision, requestStatus, bookingStatus, approvedRefundAmount, approvedBy, auditLogId]
+      properties:
+        requestId:
+          type: integer
+          format: int64
+          example: 40022
+        bookingId:
+          type: integer
+          format: int64
+          example: 90012
+        pnrCode:
+          type: string
+          example: VX8K9P
+        decision:
+          type: string
+          enum: [APPROVE, REJECT]
+          example: APPROVE
+        requestStatus:
+          type: string
+          enum: [APPROVED_REFUNDING, COMPLETED, REJECTED]
+          example: COMPLETED
+        bookingStatus:
+          $ref: '#/components/schemas/BookingStatus'
+        approvedRefundAmount:
+          type: number
+          example: 2265000
+        gatewayRefundRef:
+          type: string
+          nullable: true
+          example: RF-VNPAY-77412
+        approvedBy:
+          type: integer
+          format: int64
+          example: 201
+        auditLogId:
+          type: integer
+          format: int64
+          example: 55020
+
+    AdminFareClassAllocation:
+      type: object
+      required: [fareClassId, classCode, fareFamilyName, cabinClass, bookedSeats, allocatedSeats, availableSeats]
+      properties:
+        fareClassId:
+          type: integer
+          format: int64
+          example: 3001
+        classCode:
+          type: string
+          example: ECO_STANDARD
+        fareFamilyName:
+          type: string
+          example: Eco
+        cabinClass:
+          $ref: '#/components/schemas/CabinClass'
+        bookedSeats:
+          type: integer
+          example: 120
+        allocatedSeats:
+          type: integer
+          example: 144
+        availableSeats:
+          type: integer
+          example: 24
+
+    AdminFlightItem:
+      type: object
+      required: [id, flightNumber, airlineCode, airlineName, origin, destination, departureTimeLocal, arrivalTimeLocal, aircraftModel, seatCapacity, status, fareClasses]
+      properties:
+        id:
+          type: integer
+          format: int64
+          example: 10214
+        flightNumber:
+          type: string
+          example: VN 214
+        airlineCode:
+          type: string
+          example: VN
+        airlineName:
+          type: string
+          example: VNA
+        origin:
+          type: string
+          example: SGN
+        destination:
+          type: string
+          example: HAN
+        departureTimeLocal:
+          type: string
+          example: "07:00"
+        arrivalTimeLocal:
+          type: string
+          example: "09:10"
+        departureTimeUtc:
+          type: string
+          format: date-time
+        arrivalTimeUtc:
+          type: string
+          format: date-time
+        schedulePattern:
+          type: string
+          example: T2–CN
+        aircraftModel:
+          type: string
+          example: Airbus A321
+        seatCapacity:
+          type: integer
+          example: 184
+        status:
+          $ref: '#/components/schemas/FlightOperationalStatus'
+        delayMinutes:
+          type: integer
+          example: 270
+        fareClasses:
+          type: array
+          items:
+            $ref: '#/components/schemas/AdminFareClassAllocation'
+
+    AdminFlightsData:
+      type: object
+      required: [items, pagination]
+      properties:
+        iropsSuggestion:
+          type: object
+          nullable: true
+          description: Banner gợi ý chuyển ADM-05 khi có chuyến vừa chuyển DELAYED (≥ 4h) hoặc CANCELLED.
+          properties:
+            flightId:
+              type: integer
+              format: int64
+              example: 10214
+            flightNumber:
+              type: string
+              example: VN 214
+            status:
+              $ref: '#/components/schemas/FlightOperationalStatus'
+            delayMinutes:
+              type: integer
+              example: 270
+            affectedPassengersCount:
+              type: integer
+              example: 142
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/AdminFlightItem'
+        pagination:
+          $ref: '#/components/schemas/PageMeta'
+
+    CreateFlightScheduleRequest:
+      type: object
+      required: [flightNumber, airlineId, aircraftId, departureAirportId, arrivalAirportId, departureTime, arrivalTime, fareClassAllocations]
+      properties:
+        flightNumber:
+          type: string
+          example: VN 214
+        airlineId:
+          type: integer
+          format: int64
+          example: 1
+        aircraftId:
+          type: integer
+          format: int64
+          example: 10
+        departureAirportId:
+          type: integer
+          format: int64
+          example: 1
+        arrivalAirportId:
+          type: integer
+          format: int64
+          example: 2
+        departureTerminal:
+          type: string
+          nullable: true
+          example: T1
+        arrivalTerminal:
+          type: string
+          nullable: true
+          example: T1
+        departureTime:
+          type: string
+          format: date-time
+        arrivalTime:
+          type: string
+          format: date-time
+        recurrenceDays:
+          type: array
+          description: Ngày lặp lại trong tuần (1 = Thứ 2 .. 7 = Chủ nhật). Bỏ trống nếu tạo 1 chuyến đơn lẻ.
+          items:
+            type: integer
+            minimum: 1
+            maximum: 7
+          example: [1, 2, 3, 4, 5, 6, 7]
+        recurrenceEndDate:
+          type: string
+          format: date
+          nullable: true
+        fareClassAllocations:
+          type: array
+          minItems: 1
+          items:
+            type: object
+            required: [cabinClass, classCode, fareFamilyName, baseFare, taxAmount, surcharge, seatsCapacity]
+            properties:
+              cabinClass:
+                $ref: '#/components/schemas/CabinClass'
+              classCode:
+                type: string
+                example: ECO_STANDARD
+              fareFamilyName:
+                type: string
+                example: Eco Standard
+              baseFare:
+                type: number
+                example: 1450000
+              taxAmount:
+                type: number
+                example: 440000
+              surcharge:
+                type: number
+                example: 140000
+              seatsCapacity:
+                type: integer
+                example: 144
+
+    UpdateFlightStatusRequest:
+      type: object
+      required: [status]
+      properties:
+        status:
+          $ref: '#/components/schemas/FlightOperationalStatus'
+        delayMinutes:
+          type: integer
+          minimum: 0
+          example: 270
+        newDepartureTime:
+          type: string
+          format: date-time
+          nullable: true
+        newArrivalTime:
+          type: string
+          format: date-time
+          nullable: true
+        reason:
+          type: string
+          nullable: true
+
+    UpdateFlightStatusData:
+      type: object
+      required: [flightId, flightNumber, status, delayMinutes, affectedTicketedPassengersCount, suggestIropsNotification]
+      properties:
+        flightId:
+          type: integer
+          format: int64
+          example: 10214
+        flightNumber:
+          type: string
+          example: VN 214
+        status:
+          $ref: '#/components/schemas/FlightOperationalStatus'
+        delayMinutes:
+          type: integer
+          example: 270
+        affectedTicketedPassengersCount:
+          type: integer
+          example: 142
+        suggestIropsNotification:
+          type: boolean
+          description: True nếu DELAYED ≥ 240 phút hoặc CANCELLED để UI gợi ý mở ADM-05.
+          example: true
+
+    IropsNotifyRequest:
+      type: object
+      required: [templateCode, channels]
+      properties:
+        templateCode:
+          type: string
+          enum: [FLIGHT_DELAYED_OVER_4H, FLIGHT_CANCELLED, SCHEDULE_CHANGE_MINOR]
+          example: FLIGHT_DELAYED_OVER_4H
+        channels:
+          type: array
+          items:
+            type: string
+            enum: [EMAIL, SMS, OTT]
+          example: [EMAIL, SMS, OTT]
+        customMessage:
+          type: string
+          nullable: true
+
+    IropsNotifyQueuedData:
+      type: object
+      required: [jobId, flightId, flightNumber, totalRecipients, status, queuedAt]
+      properties:
+        jobId:
+          type: string
+          example: irops_job_9912
+        flightId:
+          type: integer
+          format: int64
+          example: 10214
+        flightNumber:
+          type: string
+          example: VN 214
+        totalRecipients:
+          type: integer
+          example: 142
+        status:
+          type: string
+          enum: [QUEUED]
+          example: QUEUED
+        queuedAt:
+          type: string
+          format: date-time
+
+    AsyncExportJobData:
+      type: object
+      required: [jobId, status, totalRows, notifyEmail]
+      properties:
+        jobId:
+          type: string
+          example: export_recon_20261210
+        status:
+          type: string
+          enum: [PROCESSING]
+          example: PROCESSING
+        totalRows:
+          type: integer
+          example: 18450
+        notifyEmail:
+          type: string
+          format: email
+          example: admin@sanve.vn
+        message:
+          type: string
+          example: Báo cáo lớn hơn 10.000 dòng đang được xử lý bất đồng bộ và sẽ gửi link tải qua Email.
+
+paths:
+  # ==================== AUTH ====================
+  /auth/register:
+    post:
+      tags: [Auth]
+      summary: Đăng ký tài khoản mới và gửi OTP (SCR-08)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/RegisterRequest'
+      responses:
+        '201':
+          description: Đã gửi OTP xác thực thành công.
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/BaseSuccessResponse'
+                  - type: object
+                    required: [data]
+                    properties:
+                      data:
+                        $ref: '#/components/schemas/OtpChallengeData'
+        '400':
+          description: Dữ liệu không hợp lệ hoặc Email/SĐT đã tồn tại.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiErrorResponse'
+        '429':
+          description: Vượt quá giới hạn gửi OTP (5 lần/giờ).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiErrorResponse'
+
+  /auth/verify-otp:
+    post:
+      tags: [Auth]
+      summary: Xác thực mã OTP 6 chữ số (SCR-08)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [identifier, otpCode]
+              properties:
+                identifier:
+                  type: string
+                  example: "0909888684"
+                otpCode:
+                  type: string
+                  minLength: 6
+                  maxLength: 6
+                  example: "842910"
+      responses:
+        '200':
+          description: Kích hoạt tài khoản thành công, trả về JWT token.
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/BaseSuccessResponse'
+                  - type: object
+                    required: [data]
+                    properties:
+                      data:
+                        $ref: '#/components/schemas/AuthTokenData'
+        '400':
+          description: Mã OTP không đúng hoặc đã hết hạn (3 phút).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiErrorResponse'
+        '429':
+          description: Vượt giới hạn thử OTP.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiErrorResponse'
+
+  /auth/login:
+    post:
+      tags: [Auth]
+      summary: Đăng nhập bằng Email/SĐT và mật khẩu (SCR-08)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/LoginRequest'
+      responses:
+        '200':
+          description: Đăng nhập thành công, trả về JWT access token và hồ sơ cơ bản.
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/BaseSuccessResponse'
+                  - type: object
+                    required: [data]
+                    properties:
+                      data:
+                        $ref: '#/components/schemas/AuthTokenData'
+        '401':
+          description: Sai thông tin đăng nhập.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiErrorResponse'
+        '423':
+          description: Tài khoản tạm khóa 15 phút do sai quá 5 lần (ACCOUNT_LOCKED).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiErrorResponse'
+
+  /auth/oauth2/google:
+    post:
+      tags: [Auth]
+      summary: Đăng nhập bằng Google ID Token (SCR-08)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [idToken]
+              properties:
+                idToken:
+                  type: string
+      responses:
+        '200':
+          description: Đăng nhập OAuth2 thành công.
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/BaseSuccessResponse'
+                  - type: object
+                    required: [data]
+                    properties:
+                      data:
+                        $ref: '#/components/schemas/AuthTokenData'
+        '401':
+          description: Google ID Token không hợp lệ hoặc đã hết hạn.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiErrorResponse'
+
+  /auth/forgot-password:
+    post:
+      tags: [Auth]
+      summary: Gửi email khôi phục mật khẩu (SCR-08)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [email]
+              properties:
+                email:
+                  type: string
+                  format: email
+                  example: an.nguyen@email.com
+      responses:
+        '200':
+          description: Đã gửi liên kết đặt lại mật khẩu (hiệu lực 15 phút).
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/BaseSuccessResponse'
+                  - type: object
+                    required: [data]
+                    properties:
+                      data:
+                        $ref: '#/components/schemas/ForgotPasswordData'
+        '400':
+          description: Email không đúng định dạng.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiErrorResponse'
+        '429':
+          description: Gửi yêu cầu quá nhanh.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiErrorResponse'
+
+  /auth/reset-password:
+    post:
+      tags: [Auth]
+      summary: Đặt lại mật khẩu mới bằng token (SCR-08)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [token, newPassword]
+              properties:
+                token:
+                  type: string
+                newPassword:
+                  type: string
+                  minLength: 8
+      responses:
+        '200':
+          description: Đổi mật khẩu thành công.
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/BaseSuccessResponse'
+                  - type: object
+                    required: [data]
+                    properties:
+                      data:
+                        $ref: '#/components/schemas/SimpleMessageData'
+        '400':
+          description: Token không hợp lệ/đã hết hạn hoặc mật khẩu mới chưa đạt chuẩn.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiErrorResponse'
+
+  # ==================== MEMBER ====================
+  /member/profile:
+    get:
+      tags: [Member]
+      security: [{ BearerAuth: [] }]
+      summary: Lấy thông tin hồ sơ và điểm thưởng (SCR-09)
+      responses:
+        '200':
+          description: Thông tin hồ sơ thành viên, điểm thưởng và số lượng cảnh báo giá.
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/BaseSuccessResponse'
+                  - type: object
+                    required: [data]
+                    properties:
+                      data:
+                        $ref: '#/components/schemas/MemberProfileData'
+        '401':
+          description: Chưa đăng nhập hoặc token hết hạn.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiErrorResponse'
+    put:
+      tags: [Member]
+      security: [{ BearerAuth: [] }]
+      summary: Cập nhật thông tin tài khoản (SCR-09)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/UpdateMemberProfileRequest'
+      responses:
+        '200':
+          description: Cập nhật thành công.
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/BaseSuccessResponse'
+                  - type: object
+                    required: [data]
+                    properties:
+                      data:
+                        $ref: '#/components/schemas/MemberProfileData'
+        '400':
+          description: Dữ liệu cập nhật không hợp lệ.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiErrorResponse'
+        '401':
+          description: Chưa đăng nhập.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiErrorResponse'
+
+  /member/saved-passengers:
+    get:
+      tags: [Member]
+      security: [{ BearerAuth: [] }]
+      summary: Danh sách hành khách thường xuyên (SCR-04, SCR-09)
+      responses:
+        '200':
+          description: Danh sách Saved Passengers chuẩn IATA.
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/BaseSuccessResponse'
+                  - type: object
+                    required: [data]
+                    properties:
+                      data:
+                        type: array
+                        items:
+                          $ref: '#/components/schemas/SavedPassengerItem'
+        '401':
+          description: Chưa đăng nhập.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiErrorResponse'
+    post:
+      tags: [Member]
+      security: [{ BearerAuth: [] }]
+      summary: Thêm hành khách thường xuyên (SCR-09)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/SavePassengerRequest'
+      responses:
+        '201':
+          description: Đã lưu hành khách.
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/BaseSuccessResponse'
+                  - type: object
+                    required: [data]
+                    properties:
+                      data:
+                        $ref: '#/components/schemas/SavedPassengerItem'
+        '400':
+          description: Sai định dạng tên không dấu hoặc ngày sinh/hộ chiếu.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiErrorResponse'
+        '401':
+          description: Chưa đăng nhập.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiErrorResponse'
+
+  /member/saved-passengers/{id}:
+    delete:
+      tags: [Member]
+      security: [{ BearerAuth: [] }]
+      summary: Xóa hành khách đã lưu (SCR-09)
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: integer
+            format: int64
+      responses:
+        '200':
+          description: Đã xóa hành khách khỏi danh sách.
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/BaseSuccessResponse'
+                  - type: object
+                    required: [data]
+                    properties:
+                      data:
+                        type: object
+                        required: [deletedId]
+                        properties:
+                          deletedId:
+                            type: integer
+                            format: int64
+                            example: 501
+        '401':
+          description: Chưa đăng nhập.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiErrorResponse'
+        '404':
+          description: Không tìm thấy hành khách đã lưu.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiErrorResponse'
+
+  /member/bookings:
+    get:
+      tags: [Member]
+      security: [{ BearerAuth: [] }]
+      summary: Lịch sử đặt vé của thành viên (SCR-10)
+      parameters:
+        - name: tab
+          in: query
+          schema:
+            type: string
+            enum: [UPCOMING, COMPLETED, CANCELLED]
+            default: UPCOMING
+        - name: page
+          in: query
+          schema:
+            type: integer
+            default: 0
+        - name: size
+          in: query
+          schema:
+            type: integer
+            default: 10
+      responses:
+        '200':
+          description: Danh sách đơn đặt chỗ phân trang kèm số lượng từng tab.
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/BaseSuccessResponse'
+                  - type: object
+                    required: [data]
+                    properties:
+                      data:
+                        $ref: '#/components/schemas/MemberBookingsData'
+        '401':
+          description: Chưa đăng nhập.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiErrorResponse'
+
+  # ==================== FLIGHTS ====================
+  /public/airports:
+    get:
+      tags: [Flights]
+      summary: Autocomplete sân bay theo IATA / tên thành phố (SCR-01)
+      parameters:
+        - name: q
+          in: query
+          required: true
+          schema:
+            type: string
+            example: SGN
+      responses:
+        '200':
+          description: Danh sách sân bay khớp từ khóa.
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/BaseSuccessResponse'
+                  - type: object
+                    required: [data]
+                    properties:
+                      data:
+                        type: array
+                        items:
+                          $ref: '#/components/schemas/AirportItem'
+        '400':
+          description: Từ khóa tìm kiếm không hợp lệ.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiErrorResponse'
+
+  /public/flights/search:
+    post:
+      tags: [Flights]
+      summary: Tìm kiếm chuyến bay kèm bộ lọc và sắp xếp (SCR-01, SCR-02)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/FlightSearchRequest'
+      responses:
+        '200':
+          description: Danh sách chuyến bay giá All-in kèm Fare Families và dữ liệu tổng hợp bộ lọc.
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/BaseSuccessResponse'
+                  - type: object
+                    required: [data]
+                    properties:
+                      data:
+                        $ref: '#/components/schemas/FlightSearchData'
+        '400':
+          description: Tham số tìm kiếm vi phạm BR-03 / BR-04 (trùng sân bay, > 9 khách, sát giờ bay).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiErrorResponse'
+
+  /public/flights/fare-calendar:
+    get:
+      tags: [Flights]
+      summary: Lịch giá rẻ theo tháng (SCR-02)
+      parameters:
+        - name: origin
+          in: query
+          required: true
+          schema: { type: string, example: SGN }
+        - name: destination
+          in: query
+          required: true
+          schema: { type: string, example: HAN }
+        - name: month
+          in: query
+          required: true
+          schema: { type: string, example: "2026-12" }
+      responses:
+        '200':
+          description: Giá thấp nhất từng ngày trong tháng.
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/BaseSuccessResponse'
+                  - type: object
+                    required: [data]
+                    properties:
+                      data:
+                        $ref: '#/components/schemas/FareCalendarData'
+        '400':
+          description: Tham số ngày/tuyến bay không hợp lệ.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiErrorResponse'
+
+  /public/flights/{flightId}/fare-rules:
+    get:
+      tags: [Flights]
+      summary: Xem điều kiện vé tiếng Việt (SCR-03)
+      parameters:
+        - name: flightId
+          in: path
+          required: true
+          schema: { type: integer, format: int64 }
+        - name: fareClassId
+          in: query
+          required: true
+          schema: { type: integer, format: int64 }
+      responses:
+        '200':
+          description: Chi tiết Fare Rules đã chuẩn hóa tiếng Việt.
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/BaseSuccessResponse'
+                  - type: object
+                    required: [data]
+                    properties:
+                      data:
+                        $ref: '#/components/schemas/FareRulesData'
+        '404':
+          description: Không tìm thấy chuyến bay hoặc hạng vé.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiErrorResponse'
+
+  /public/flights/reprice:
+    post:
+      tags: [Flights]
+      summary: Xác thực giá vé & tồn kho thời gian thực (SCR-03, BR-09)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/RepriceRequest'
+      responses:
+        '200':
+          description: Giá không đổi, trả về repriceToken hợp lệ cùng bảng phân tích giá và cờ quốc tế.
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/BaseSuccessResponse'
+                  - type: object
+                    required: [data]
+                    properties:
+                      data:
+                        $ref: '#/components/schemas/RepriceData'
+        '400':
+          description: Yêu cầu re-price không hợp lệ.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiErrorResponse'
+        '409':
+          description: Giá vé thay đổi (PRICE_CHANGED) hoặc hết chỗ (OUT_OF_SEATS).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RepriceConflictResponse'
+
+  # ==================== BOOKING ====================
+  /public/flights/{flightId}/seat-map:
+    get:
+      tags: [Booking]
+      summary: Lấy sơ đồ ghế 2D của chuyến bay (SCR-05)
+      parameters:
+        - name: flightId
+          in: path
+          required: true
+          schema: { type: integer, format: int64 }
+        - name: cabinClass
+          in: query
+          required: false
+          schema:
+            $ref: '#/components/schemas/CabinClass'
+      responses:
+        '200':
+          description: Ma trận ghế kèm trạng thái và phí chọn ghế.
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/BaseSuccessResponse'
+                  - type: object
+                    required: [data]
+                    properties:
+                      data:
+                        $ref: '#/components/schemas/SeatMapData'
+        '404':
+          description: Không tìm thấy chuyến bay.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiErrorResponse'
+
+  /public/flights/{flightId}/seats/hold:
+    post:
+      tags: [Booking]
+      summary: Khóa tạm ghế 30 giây trong Redis khi chọn trên Seat Map (SCR-05)
+      parameters:
+        - name: flightId
+          in: path
+          required: true
+          schema: { type: integer, format: int64 }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [seatNumber, sessionId]
+              properties:
+                seatNumber: { type: string, example: 12B }
+                sessionId: { type: string, example: sess_7a8b9c0d }
+      responses:
+        '200':
+          description: Khóa tạm ghế thành công (30s).
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/BaseSuccessResponse'
+                  - type: object
+                    required: [data]
+                    properties:
+                      data:
+                        $ref: '#/components/schemas/SeatHoldData'
+        '400':
+          description: Số ghế không hợp lệ hoặc ghế thoát hiểm không đủ điều kiện.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiErrorResponse'
+        '409':
+          description: Ghế đã có người khác giữ hoặc đã đặt (SEAT_ALREADY_LOCKED).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiErrorResponse'
+
+  /public/flights/{flightId}/ancillaries:
+    get:
+      tags: [Booking]
+      summary: Danh sách dịch vụ bổ trợ (hành lý, suất ăn, bảo hiểm) (SCR-05)
+      parameters:
+        - name: flightId
+          in: path
+          required: true
+          schema: { type: integer, format: int64 }
+      responses:
+        '200':
+          description: Danh sách gói dịch vụ bổ trợ theo nhóm.
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/BaseSuccessResponse'
+                  - type: object
+                    required: [data]
+                    properties:
+                      data:
+                        $ref: '#/components/schemas/AncillaryCatalogData'
+        '404':
+          description: Không tìm thấy chuyến bay.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiErrorResponse'
+
+  /public/vouchers/validate:
+    post:
+      tags: [Booking]
+      summary: Kiểm tra tính hợp lệ của mã giảm giá (SCR-06)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [promoCode, orderAmount]
+              properties:
+                promoCode: { type: string, example: SANVE300 }
+                orderAmount: { type: number, example: 2565000 }
+      responses:
+        '200':
+          description: Mã hợp lệ, trả về số tiền giảm và tổng tiền sau giảm.
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/BaseSuccessResponse'
+                  - type: object
+                    required: [data]
+                    properties:
+                      data:
+                        $ref: '#/components/schemas/VoucherValidationData'
+        '400':
+          description: Mã không hợp lệ hoặc hết lượt sử dụng (VOUCHER_INVALID).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiErrorResponse'
+
+  /public/bookings:
+    post:
+      tags: [Booking]
+      summary: Tạo đơn đặt chỗ PENDING_PAYMENT, khóa ghế & bật TTL 15 phút (SCR-05 -> SCR-06)
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CreateBookingRequest'
+      responses:
+        '201':
+          description: Tạo đơn thành công, trả về PNR, bảng kê giá chi tiết và ttlExpiresAt.
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/BaseSuccessResponse'
+                  - type: object
+                    required: [data]
+                    properties:
+                      data:
+                        $ref: '#/components/schemas/BookingCreatedData'
+        '400':
+          description: Lỗi validation (tuổi hành khách, hộ chiếu < 6 tháng, ghế thoát hiểm).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiErrorResponse'
+        '409':
+          description: Ghế vừa bị đặt (SEAT_ALREADY_LOCKED / OUT_OF_SEATS) hoặc trùng Idempotency-Key.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiErrorResponse'
+
+  # ==================== PAYMENT & TICKETING ====================
+  /public/payments/initiate:
+    post:
+      tags: [Payment & Ticketing]
+      summary: Khởi tạo phiên thanh toán trực tuyến (SCR-06)
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/InitiatePaymentRequest'
+      responses:
+        '200':
+          description: Trả về paymentUrl / QR Code để chuyển hướng thanh toán.
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/BaseSuccessResponse'
+                  - type: object
+                    required: [data]
+                    properties:
+                      data:
+                        $ref: '#/components/schemas/InitiatePaymentData'
+        '400':
+          description: Thông tin thanh toán hoặc hóa đơn VAT không hợp lệ.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiErrorResponse'
+        '409':
+          description: Trùng Idempotency-Key hoặc trạng thái đơn không hợp lệ.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiErrorResponse'
+        '410':
+          description: Đơn hàng đã quá hạn TTL 15 phút (TTL_EXPIRED).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiErrorResponse'
+
+  /webhooks/payments/{gateway}:
+    post:
+      tags: [Payment & Ticketing]
+      summary: Tiếp nhận Webhook/IPN từ Cổng thanh toán (VNPay/MoMo/Napas)
+      parameters:
+        - name: gateway
+          in: path
+          required: true
+          schema:
+            type: string
+            enum: [vnpay, momo, napas]
+      requestBody:
+        required: true
+        description: Payload IPN chuẩn của từng cổng thanh toán kèm chữ ký HMAC-SHA256.
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: true
+      responses:
+        '200':
+          description: Xác nhận đã tiếp nhận IPN (idempotent).
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/BaseSuccessResponse'
+                  - type: object
+                    required: [data]
+                    properties:
+                      data:
+                        $ref: '#/components/schemas/WebhookAckData'
+        '400':
+          description: Payload thiếu trường bắt buộc.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiErrorResponse'
+        '401':
+          description: Chữ ký HMAC-SHA256 không hợp lệ.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiErrorResponse'
+
+  /public/bookings/{pnrCode}/status:
+    get:
+      tags: [Payment & Ticketing]
+      summary: Polling trạng thái xuất vé tại màn hình kết quả (SCR-07)
+      parameters:
+        - name: pnrCode
+          in: path
+          required: true
+          schema: { type: string, example: VX8K9P }
+      responses:
+        '200':
+          description: Trạng thái hiện tại (PAID_PENDING_TICKET, TICKETED, TICKETING_FAILED, PENDING_PAYMENT, EXPIRED) kèm dữ liệu hiển thị E-Ticket.
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/BaseSuccessResponse'
+                  - type: object
+                    required: [data]
+                    properties:
+                      data:
+                        $ref: '#/components/schemas/BookingStatusData'
+        '404':
+          description: Không tìm thấy đặt chỗ (BOOKING_NOT_FOUND).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiErrorResponse'
+
+  /public/bookings/{pnrCode}/eticket.pdf:
+    get:
+      tags: [Payment & Ticketing]
+      security: [{ BearerAuth: [] }, { BookingAccessToken: [] }]
+      summary: Tải vé điện tử định dạng PDF (SCR-07, SCR-12)
+      parameters:
+        - name: pnrCode
+          in: path
+          required: true
+          schema: { type: string, example: VX8K9P }
+      responses:
+        '200':
+          description: File PDF E-Ticket chuẩn IATA.
+          content:
+            application/pdf:
+              schema:
+                type: string
+                format: binary
+        '401':
+          description: Thiếu JWT hoặc X-Booking-Token.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiErrorResponse'
+        '403':
+          description: Không có quyền truy cập PNR này.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiErrorResponse'
+        '404':
+          description: Không tìm thấy đơn hàng.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiErrorResponse'
+        '409':
+          description: Đơn hàng chưa ở trạng thái TICKETED.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiErrorResponse'
+
+  /public/bookings/{pnrCode}/vat-invoice:
+    post:
+      tags: [Payment & Ticketing]
+      security: [{ BearerAuth: [] }, { BookingAccessToken: [] }]
+      summary: Đăng ký xuất hóa đơn VAT trong vòng 72 giờ (SCR-06, SCR-12, BR-15)
+      parameters:
+        - name: pnrCode
+          in: path
+          required: true
+          schema: { type: string, example: VX8K9P }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/VatInvoiceRequest'
+      responses:
+        '200':
+          description: Đã tiếp nhận yêu cầu xuất hóa đơn VAT.
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/BaseSuccessResponse'
+                  - type: object
+                    required: [data]
+                    properties:
+                      data:
+                        $ref: '#/components/schemas/VatInvoiceData'
+        '400':
+          description: Mã số thuế hoặc thông tin doanh nghiệp không hợp lệ.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiErrorResponse'
+        '401':
+          description: Thiếu xác thực truy cập đơn hàng.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiErrorResponse'
+        '404':
+          description: Không tìm thấy đặt chỗ.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiErrorResponse'
+        '422':
+          description: Quá thời hạn 72 giờ kể từ lúc xuất vé (VAT_WINDOW_EXPIRED).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiErrorResponse'
+
+  # ==================== MANAGE MY BOOKING ====================
+  /public/bookings/lookup:
+    post:
+      tags: [Manage My Booking]
+      summary: Tra cứu đặt chỗ công khai không cần đăng nhập (SCR-11)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/BookingLookupRequest'
+      responses:
+        '200':
+          description: Chi tiết đơn đặt chỗ kèm bookingToken dùng cho X-Booking-Token.
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/BaseSuccessResponse'
+                  - type: object
+                    required: [data]
+                    properties:
+                      data:
+                        $ref: '#/components/schemas/BookingLookupData'
+        '400':
+          description: Thiếu Họ hành khách hoặc Email đối chiếu.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiErrorResponse'
+        '404':
+          description: Không tìm thấy đơn hàng (BOOKING_NOT_FOUND).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiErrorResponse'
+
+  /public/bookings/{pnrCode}/resend-eticket:
+    post:
+      tags: [Manage My Booking]
+      security: [{ BearerAuth: [] }, { BookingAccessToken: [] }]
+      summary: Gửi lại Email/SMS vé điện tử (tối đa 3 lần/giờ) (SCR-12)
+      parameters:
+        - name: pnrCode
+          in: path
+          required: true
+          schema: { type: string, example: VX8K9P }
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ResendEticketRequest'
+      responses:
+        '200':
+          description: Đã gửi lại vé qua Email/SMS.
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/BaseSuccessResponse'
+                  - type: object
+                    required: [data]
+                    properties:
+                      data:
+                        $ref: '#/components/schemas/ResendEticketData'
+        '401':
+          description: Thiếu xác thực truy cập đơn hàng.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiErrorResponse'
+        '404':
+          description: Không tìm thấy đơn hàng.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiErrorResponse'
+        '429':
+          description: Vượt giới hạn 3 lần/giờ (RATE_LIMIT_EXCEEDED).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiErrorResponse'
+
+  /public/bookings/{pnrCode}/ancillaries:
+    post:
+      tags: [Manage My Booking]
+      security: [{ BearerAuth: [] }, { BookingAccessToken: [] }]
+      summary: Mua thêm dịch vụ bổ trợ sau khi đã xuất vé (> 4h trước giờ bay) (SCR-12)
+      parameters:
+        - name: pnrCode
+          in: path
+          required: true
+          schema: { type: string, example: VX8K9P }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/AddPostBookingAncillaryRequest'
+      responses:
+        '200':
+          description: Tạo giao dịch thanh toán dịch vụ bổ sung thành công.
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/BaseSuccessResponse'
+                  - type: object
+                    required: [data]
+                    properties:
+                      data:
+                        $ref: '#/components/schemas/AddPostBookingAncillaryData'
+        '400':
+          description: Dữ liệu dịch vụ hoặc ghế không hợp lệ.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiErrorResponse'
+        '401':
+          description: Thiếu xác thực truy cập đơn hàng.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiErrorResponse'
+        '404':
+          description: Không tìm thấy đơn hàng.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiErrorResponse'
+        '422':
+          description: Quá sát giờ bay (≤ 4 giờ) hoặc đơn chưa ở trạng thái TICKETED.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiErrorResponse'
+
+  /public/bookings/{pnrCode}/irops/confirm:
+    post:
+      tags: [Manage My Booking]
+      security: [{ BearerAuth: [] }, { BookingAccessToken: [] }]
+      summary: Xác nhận đồng ý lịch bay mới khi có IROPS (SCR-12)
+      parameters:
+        - name: pnrCode
+          in: path
+          required: true
+          schema: { type: string, example: VX8K9P }
+      responses:
+        '200':
+          description: Đã xác nhận lịch bay mới và re-confirm trên GDS.
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/BaseSuccessResponse'
+                  - type: object
+                    required: [data]
+                    properties:
+                      data:
+                        $ref: '#/components/schemas/IropsConfirmData'
+        '401':
+          description: Thiếu xác thực truy cập đơn hàng.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiErrorResponse'
+        '404':
+          description: Không tìm thấy đơn hàng.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiErrorResponse'
+        '409':
+          description: Đơn hàng không ở trạng thái SCHEDULE_CHANGED.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiErrorResponse'
+
+  /public/bookings/{pnrCode}/exchange/quote:
+    post:
+      tags: [Manage My Booking]
+      security: [{ BearerAuth: [] }, { BookingAccessToken: [] }]
+      summary: Chiết tính phí đổi lịch bay và chênh lệch giá (SCR-13)
+      parameters:
+        - name: pnrCode
+          in: path
+          required: true
+          schema: { type: string, example: VX8K9P }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ExchangeQuoteRequest'
+      responses:
+        '200':
+          description: Bảng tính phí đổi cố định + chênh lệch giá vé kèm quoteToken.
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/BaseSuccessResponse'
+                  - type: object
+                    required: [data]
+                    properties:
+                      data:
+                        $ref: '#/components/schemas/ExchangeQuoteData'
+        '400':
+          description: Dữ liệu chuyến bay mới hoặc hành khách không hợp lệ.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiErrorResponse'
+        '401':
+          description: Thiếu xác thực truy cập đơn hàng.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiErrorResponse'
+        '404':
+          description: Không tìm thấy đơn hàng.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiErrorResponse'
+        '422':
+          description: Hạng vé không hỗ trợ đổi hoặc quá sát giờ bay (EXCHANGE_NOT_ALLOWED).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiErrorResponse'
+
+  /public/bookings/{pnrCode}/exchange:
+    post:
+      tags: [Manage My Booking]
+      security: [{ BearerAuth: [] }, { BookingAccessToken: [] }]
+      summary: Gửi yêu cầu đổi lịch bay (SCR-13)
+      parameters:
+        - name: pnrCode
+          in: path
+          required: true
+          schema: { type: string, example: VX8K9P }
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/SubmitExchangeRequest'
+      responses:
+        '201':
+          description: Đã tạo yêu cầu đổi vé / thực hiện thanh toán phí đổi và Reissue.
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/BaseSuccessResponse'
+                  - type: object
+                    required: [data]
+                    properties:
+                      data:
+                        $ref: '#/components/schemas/ExchangeSubmittedData'
+        '400':
+          description: QuoteToken hết hạn hoặc dữ liệu không hợp lệ.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiErrorResponse'
+        '401':
+          description: Thiếu xác thực truy cập đơn hàng.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiErrorResponse'
+        '404':
+          description: Không tìm thấy đơn hàng.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiErrorResponse'
+        '409':
+          description: Trùng Idempotency-Key.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiErrorResponse'
+        '422':
+          description: Hạng vé không hỗ trợ đổi (EXCHANGE_NOT_ALLOWED).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiErrorResponse'
+
+  /public/bookings/{pnrCode}/refund/quote:
+    post:
+      tags: [Manage My Booking]
+      security: [{ BearerAuth: [] }, { BookingAccessToken: [] }]
+      summary: Chiết tính số tiền dự kiến hoàn vé (SCR-13)
+      parameters:
+        - name: pnrCode
+          in: path
+          required: true
+          schema: { type: string, example: VX8K9P }
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/RefundQuoteRequest'
+      responses:
+        '200':
+          description: Chi tiết số tiền hoàn sau khi trừ phí phạt hãng và phí dịch vụ (BR-12).
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/BaseSuccessResponse'
+                  - type: object
+                    required: [data]
+                    properties:
+                      data:
+                        $ref: '#/components/schemas/RefundQuoteData'
+        '401':
+          description: Thiếu xác thực truy cập đơn hàng.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiErrorResponse'
+        '404':
+          description: Không tìm thấy đơn hàng.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiErrorResponse'
+        '422':
+          description: Hạng vé không hỗ trợ hoàn (REFUND_NOT_ALLOWED).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiErrorResponse'
+
+  /public/bookings/{pnrCode}/refund:
+    post:
+      tags: [Manage My Booking]
+      security: [{ BearerAuth: [] }, { BookingAccessToken: [] }]
+      summary: Gửi yêu cầu hoàn vé trực tuyến (SCR-13)
+      parameters:
+        - name: pnrCode
+          in: path
+          required: true
+          schema: { type: string, example: VX8K9P }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/SubmitRefundRequest'
+      responses:
+        '201':
+          description: Đã chuyển trạng thái đơn sang REFUND_REQUESTED.
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/BaseSuccessResponse'
+                  - type: object
+                    required: [data]
+                    properties:
+                      data:
+                        $ref: '#/components/schemas/RefundSubmittedData'
+        '400':
+          description: Lý do hoàn hoặc tệp đính kèm không hợp lệ.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiErrorResponse'
+        '401':
+          description: Thiếu xác thực truy cập đơn hàng.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiErrorResponse'
+        '404':
+          description: Không tìm thấy đơn hàng.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiErrorResponse'
+        '422':
+          description: Hạng vé không hỗ trợ hoàn hoặc quá sát giờ bay (REFUND_NOT_ALLOWED).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiErrorResponse'
+
+  # ==================== ADMIN & CSKH ====================
+  /admin/dashboard/summary:
+    get:
+      tags: [Admin & CSKH]
+      security: [{ BearerAuth: [] }]
+      summary: Dữ liệu tổng quan kinh doanh (ADM-01)
+      responses:
+        '200':
+          description: GMV, doanh thu thuần, số vé, tỷ lệ chuyển đổi, số đơn lỗi và đếm badge sidebar.
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/BaseSuccessResponse'
+                  - type: object
+                    required: [data]
+                    properties:
+                      data:
+                        $ref: '#/components/schemas/AdminDashboardSummaryData'
+        '401':
+          description: Chưa đăng nhập.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiErrorResponse'
+        '403':
+          description: Không có quyền truy cập Admin Portal.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiErrorResponse'
+
+  /admin/bookings:
+    get:
+      tags: [Admin & CSKH]
+      security: [{ BearerAuth: [] }]
+      summary: Danh sách booking phân trang & lọc đa tiêu chí (ADM-02)
+      parameters:
+        - name: pnr
+          in: query
+          schema: { type: string }
+        - name: ticketNumber
+          in: query
+          schema: { type: string }
+        - name: phone
+          in: query
+          schema: { type: string }
+        - name: email
+          in: query
+          schema: { type: string }
+        - name: passengerName
+          in: query
+          schema: { type: string }
+        - name: status
+          in: query
+          schema:
+            $ref: '#/components/schemas/BookingStatus'
+        - name: fromDate
+          in: query
+          schema: { type: string, format: date }
+        - name: toDate
+          in: query
+          schema: { type: string, format: date }
+        - name: page
+          in: query
+          schema: { type: integer, default: 0 }
+        - name: size
+          in: query
+          schema: { type: integer, default: 20 }
+      responses:
+        '200':
+          description: Danh sách đặt chỗ phân trang.
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/BaseSuccessResponse'
+                  - type: object
+                    required: [data]
+                    properties:
+                      data:
+                        $ref: '#/components/schemas/AdminBookingsPageData'
+        '401':
+          description: Chưa đăng nhập.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiErrorResponse'
+        '403':
+          description: Không đủ quyền RBAC.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiErrorResponse'
+
+  /admin/bookings/exceptions:
+    get:
+      tags: [Admin & CSKH]
+      security: [{ BearerAuth: [] }]
+      summary: Hàng đợi đơn lỗi TICKETING_FAILED và LATE_PAYMENT (ADM-03)
+      responses:
+        '200':
+          description: Danh sách đơn lỗi ưu tiên theo SLA 30 phút.
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/BaseSuccessResponse'
+                  - type: object
+                    required: [data]
+                    properties:
+                      data:
+                        type: array
+                        items:
+                          $ref: '#/components/schemas/ExceptionQueueItem'
+        '401':
+          description: Chưa đăng nhập.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiErrorResponse'
+        '403':
+          description: Không đủ quyền RBAC.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiErrorResponse'
+
+  /admin/bookings/{id}/manual-ticket:
+    post:
+      tags: [Admin & CSKH]
+      security: [{ BearerAuth: [] }]
+      summary: Nhập tay PNR và số vé điện tử cho đơn lỗi (ADM-03)
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: integer, format: int64 }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ManualTicketRequest'
+      responses:
+        '200':
+          description: Đã cập nhật TICKETED, lưu Audit Log và gửi E-Ticket PDF.
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/BaseSuccessResponse'
+                  - type: object
+                    required: [data]
+                    properties:
+                      data:
+                        $ref: '#/components/schemas/ManualTicketResultData'
+        '400':
+          description: Thiếu PNR/số vé 13 chữ số hoặc ghi chú Audit Log < 10 ký tự.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiErrorResponse'
+        '401':
+          description: Chưa đăng nhập.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiErrorResponse'
+        '403':
+          description: Không đủ quyền RBAC.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiErrorResponse'
+        '404':
+          description: Không tìm thấy booking.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiErrorResponse'
+        '409':
+          description: Trạng thái booking không cho phép xuất vé thủ công.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiErrorResponse'
+
+  /admin/bookings/{id}/force-refund:
+    post:
+      tags: [Admin & CSKH]
+      security: [{ BearerAuth: [] }]
+      summary: Duyệt hoàn tiền 100% cho đơn lỗi / thanh toán muộn (ADM-03)
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: integer, format: int64 }
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ForceRefundRequest'
+      responses:
+        '200':
+          description: Đã kích hoạt hoàn tiền 100% qua Gateway và ghi Audit Log.
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/BaseSuccessResponse'
+                  - type: object
+                    required: [data]
+                    properties:
+                      data:
+                        $ref: '#/components/schemas/ForceRefundResultData'
+        '400':
+          description: Ghi chú Audit Log < 10 ký tự hoặc dữ liệu không hợp lệ.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiErrorResponse'
+        '401':
+          description: Chưa đăng nhập.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiErrorResponse'
+        '403':
+          description: Không đủ quyền RBAC.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiErrorResponse'
+        '404':
+          description: Không tìm thấy booking.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiErrorResponse'
+        '409':
+          description: Trùng Idempotency-Key hoặc đơn đã hoàn tiền trước đó.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiErrorResponse'
+
+  /admin/refund-exchange-requests:
+    get:
+      tags: [Admin & CSKH]
+      security: [{ BearerAuth: [] }]
+      summary: Hàng đợi yêu cầu Hoàn vé & Đổi vé (ADM-04)
+      parameters:
+        - name: filter
+          in: query
+          schema:
+            type: string
+            enum: [PENDING, IROPS, APPROVED]
+            default: PENDING
+        - name: page
+          in: query
+          schema: { type: integer, default: 0 }
+        - name: size
+          in: query
+          schema: { type: integer, default: 20 }
+      responses:
+        '200':
+          description: Danh sách yêu cầu Hoàn/Đổi vé kèm Audit Timeline và số lượng theo tab.
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/BaseSuccessResponse'
+                  - type: object
+                    required: [data]
+                    properties:
+                      data:
+                        $ref: '#/components/schemas/AdminRefundExchangeQueueData'
+        '401':
+          description: Chưa đăng nhập.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiErrorResponse'
+        '403':
+          description: Không đủ quyền RBAC.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiErrorResponse'
+
+  /admin/refund-exchange-requests/{id}/decision:
+    post:
+      tags: [Admin & CSKH]
+      security: [{ BearerAuth: [] }]
+      summary: Phê duyệt hoặc từ chối yêu cầu Hoàn/Đổi vé (ADM-04)
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: integer, format: int64 }
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/RefundDecisionRequest'
+      responses:
+        '200':
+          description: Đã xử lý quyết định, kích hoạt Gateway Refund (nếu APPROVE) và ghi Audit Log.
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/BaseSuccessResponse'
+                  - type: object
+                    required: [data]
+                    properties:
+                      data:
+                        $ref: '#/components/schemas/RefundDecisionResultData'
+        '400':
+          description: Số tiền xác nhận không khớp hoặc ghi chú < 10 ký tự.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiErrorResponse'
+        '401':
+          description: Chưa đăng nhập.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiErrorResponse'
+        '403':
+          description: Không đủ quyền RBAC.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiErrorResponse'
+        '404':
+          description: Không tìm thấy yêu cầu hoàn/đổi.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiErrorResponse'
+        '409':
+          description: Yêu cầu đã được xử lý trước đó hoặc trùng Idempotency-Key.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiErrorResponse'
+
+  /admin/flights:
+    get:
+      tags: [Admin & CSKH]
+      security: [{ BearerAuth: [] }]
+      summary: Danh sách lịch bay và phân bổ kho ghế (ADM-07)
+      parameters:
+        - name: status
+          in: query
+          schema:
+            $ref: '#/components/schemas/FlightOperationalStatus'
+        - name: page
+          in: query
+          schema: { type: integer, default: 0 }
+        - name: size
+          in: query
+          schema: { type: integer, default: 20 }
+      responses:
+        '200':
+          description: Danh sách chuyến bay kèm phân bổ Fare Class và gợi ý IROPS.
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/BaseSuccessResponse'
+                  - type: object
+                    required: [data]
+                    properties:
+                      data:
+                        $ref: '#/components/schemas/AdminFlightsData'
+        '401':
+          description: Chưa đăng nhập.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiErrorResponse'
+        '403':
+          description: Không đủ quyền RBAC.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiErrorResponse'
+    post:
+      tags: [Admin & CSKH]
+      security: [{ BearerAuth: [] }]
+      summary: Tạo chuyến bay / lịch bay định kỳ mới (ADM-07)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CreateFlightScheduleRequest'
+      responses:
+        '201':
+          description: Đã tạo chuyến bay và khởi tạo kho ghế.
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/BaseSuccessResponse'
+                  - type: object
+                    required: [data]
+                    properties:
+                      data:
+                        type: array
+                        items:
+                          $ref: '#/components/schemas/AdminFlightItem'
+        '400':
+          description: Tổng ghế vượt sức chứa tàu bay hoặc thời gian bay không hợp lệ.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiErrorResponse'
+        '401':
+          description: Chưa đăng nhập.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiErrorResponse'
+        '403':
+          description: Không đủ quyền RBAC.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiErrorResponse'
+
+  /admin/flights/{id}/status:
+    patch:
+      tags: [Admin & CSKH]
+      security: [{ BearerAuth: [] }]
+      summary: Cập nhật trạng thái ON_TIME / DELAYED / CANCELLED (ADM-07)
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: integer, format: int64 }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/UpdateFlightStatusRequest'
+      responses:
+        '200':
+          description: Đã cập nhật trạng thái chuyến bay và tính số hành khách bị ảnh hưởng IROPS.
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/BaseSuccessResponse'
+                  - type: object
+                    required: [data]
+                    properties:
+                      data:
+                        $ref: '#/components/schemas/UpdateFlightStatusData'
+        '400':
+          description: Trạng thái hoặc thời gian cập nhật không hợp lệ.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiErrorResponse'
+        '401':
+          description: Chưa đăng nhập.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiErrorResponse'
+        '403':
+          description: Không đủ quyền RBAC.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiErrorResponse'
+        '404':
+          description: Không tìm thấy chuyến bay.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiErrorResponse'
+
+  /admin/flights/{flightId}/irops-notify:
+    post:
+      tags: [Admin & CSKH]
+      security: [{ BearerAuth: [] }]
+      summary: Gửi thông báo thay đổi lịch bay hàng loạt (ADM-05)
+      parameters:
+        - name: flightId
+          in: path
+          required: true
+          schema: { type: integer, format: int64 }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/IropsNotifyRequest'
+      responses:
+        '202':
+          description: Đã đưa danh sách thông báo vào hàng đợi gửi.
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/BaseSuccessResponse'
+                  - type: object
+                    required: [data]
+                    properties:
+                      data:
+                        $ref: '#/components/schemas/IropsNotifyQueuedData'
+        '400':
+          description: Mẫu thông báo hoặc kênh gửi không hợp lệ.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiErrorResponse'
+        '401':
+          description: Chưa đăng nhập.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiErrorResponse'
+        '403':
+          description: Không đủ quyền RBAC.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiErrorResponse'
+        '404':
+          description: Không tìm thấy chuyến bay.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiErrorResponse'
+
+  /admin/reports/reconciliation/export:
+    get:
+      tags: [Admin & CSKH]
+      security: [{ BearerAuth: [] }]
+      summary: Xuất báo cáo đối soát 3 chiều (.xlsx / .csv) (ADM-11)
+      parameters:
+        - name: format
+          in: query
+          schema:
+            type: string
+            enum: [xlsx, csv]
+            default: xlsx
+        - name: fromDate
+          in: query
+          schema: { type: string, format: date }
+        - name: toDate
+          in: query
+          schema: { type: string, format: date }
+      responses:
+        '200':
+          description: File báo cáo đối soát 3 chiều (khi ≤ 10.000 dòng).
+          content:
+            application/vnd.openxmlformats-officedocument.spreadsheetml.sheet:
+              schema:
+                type: string
+                format: binary
+            text/csv:
+              schema:
+                type: string
+                format: binary
+        '202':
+          description: Dữ liệu lớn hơn 10.000 dòng đang xử lý bất đồng bộ và gửi link qua Email (FR-37).
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/BaseSuccessResponse'
+                  - type: object
+                    required: [data]
+                    properties:
+                      data:
+                        $ref: '#/components/schemas/AsyncExportJobData'
+        '401':
+          description: Chưa đăng nhập.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiErrorResponse'
+        '403':
+          description: Không đủ quyền RBAC.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiErrorResponse'
