@@ -15,10 +15,6 @@ Kho tài liệu dùng chung cho cả 2 repository **Backend** (`thangato997/fbs-
 | [`database-design.md`](./database-design.md) | PostgreSQL 16 DDL (17 bảng) & JPA Entities | Làm `BE-02`, migration, kiểm tra cột & index |
 | [`openapi.yaml`](./openapi.yaml) | OpenAPI 3.0.3 Contract (44 path, 92 schema) | **Contract-first**: sinh TS types, MSW mock, Swagger |
 | [`wireframe-spec.md`](./wireframe-spec.md) | Luồng màn hình, input, validation (SCR-01..13, ADM-02..08) | Code UI & client-side validation |
-| [`planning/implementation-plan.md`](./planning/implementation-plan.md) | Kế hoạch 10 tuần (3 Fullstack), mốc M1/M2 & MVP fallback | Quản lý tiến độ Sprint 0–5 |
-| [`planning/sprint-board.md`](./planning/sprint-board.md) | Bảng phân công theo Sprint & theo thành viên (`TV1/TV2/TV3`) | Planning đầu tuần |
-| [`planning/openapi-delta-fixes.md`](./planning/openapi-delta-fixes.md) | 4 endpoint bổ sung + `V2__schema_align.sql` + `ancillary-catalog.yml` | Làm `SETUP-04`, `BE-02`, `BE-16` |
-| [`planning/tickets.csv`](./planning/tickets.csv) | 82 ticket kèm Acceptance Criteria (Given/When/Then) | Import / tra cứu hàng loạt |
 
 ---
 
