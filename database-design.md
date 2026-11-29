@@ -1,8 +1,10 @@
 # Thiết kế Cơ sở dữ liệu (PostgreSQL DDL + Spring Boot JPA Entity) – Flight Booking System (FBS)
 
 **Tài liệu tham chiếu:**  
-- [SRS & Đặc tả Nghiệp vụ – Website Đặt vé Máy bay (Flight Booking System)](https://docs.google.com/document/d/1mMpYK1gJKD3hgHAWnbtPo6hrK7bImH78Bb8fxMRwpsA/edit)  
-- API Contract: `api_contract_spring_boot_flight_booking.md`
+- [SRS & Đặc tả Nghiệp vụ – Website Đặt vé Máy bay (Flight Booking System)](./srs.md) ([bản Word gốc](./srs-fbs-web.docx))  
+- Biểu đồ Quan hệ Thực thể & Từ điển Dữ liệu (Mermaid ERD): [`erd.md`](./erd.md)  
+- Ma trận CRUD & Phân quyền Dữ liệu: [`crud-matrix.md`](./crud-matrix.md)  
+- API Contract: [`openapi.yaml`](./openapi.yaml)
 
 **Công nghệ mục tiêu:** PostgreSQL 16+, Flyway Migration (`V1__init_fbs_schema.sql`), Spring Boot 3.x, Spring Data JPA (Hibernate 6), Lombok.
 
