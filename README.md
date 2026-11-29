@@ -13,7 +13,7 @@ Kho tài liệu dùng chung cho cả 2 repository **Backend** (`thangato997/fbs-
 | :--- | :--- | :--- |
 | [`srs-fbs-web.docx`](./srs-fbs-web.docx) | Đặc tả nghiệp vụ & yêu cầu phần mềm (SRS v1.0) | Tra cứu FR-01..37, BR-01..15, UC-01..03, NFR |
 | [`database-design.md`](./database-design.md) | PostgreSQL 16 DDL (17 bảng) & JPA Entities | Làm `BE-02`, migration, kiểm tra cột & index |
-| [`openapi.yaml`](./openapi.yaml) | OpenAPI 3.0.3 Contract (44 path, 92 schema) | **Contract-first**: sinh TS types, MSW mock, Swagger |
+| [`openapi.yaml`](./openapi.yaml) | OpenAPI 3.0.3 Contract (48 path, 97 schema) | **Contract-first**: sinh TS types, MSW mock, Swagger |
 | [`wireframe-spec.md`](./wireframe-spec.md) | Luồng màn hình, input, validation (SCR-01..13, ADM-02..08) | Code UI & client-side validation |
 
 ---
