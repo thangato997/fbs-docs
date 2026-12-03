@@ -130,7 +130,7 @@ flowchart TD
     S4 --> V2{"Hợp lệ BR-01, BR-06,<br/>BR-07 (Hộ chiếu >= 6T)?"}
     V2 -- "Không" --> E3["Báo lỗi trường không hợp lệ"] --> S4
     V2 -- "Có" --> S5["SCR-05: Chọn ghế 2D (Redis Lock 30s)<br/>& Hành lý / Suất ăn / Bảo hiểm"]
-    S5 --> CREATE["POST /public/bookings<br/>Optimistic Lock @Version & Tạo PNR"]
+    S5 --> CREATE["POST /public/bookings<br/>Optimistic Lock (version) & Tạo PNR"]
     CREATE --> LOCK_OK{"Khóa ghế DB thành công?"}
     LOCK_OK -- "Xung đột 409" --> E4["Toast lỗi ghế vừa có người đặt → Chọn lại ghế"] --> S5
     LOCK_OK -- "Thành công" --> S6["SCR-06: Trạng thái PENDING_PAYMENT<br/>Bật đồng hồ TTL 15 phút"]
@@ -197,15 +197,15 @@ flowchart TD
 
 ## 3. Biểu đồ Tuần tự (Sequence Diagrams)
 
-### 3.1. Tìm kiếm, Re-pricing & Khóa ghế 2 lớp (Redis Redlock + PostgreSQL Optimistic Lock)
+### 3.1. Tìm kiếm, Re-pricing & Khóa ghế 2 lớp (Redis Redlock + MySQL 8.0 Optimistic Lock)
 
 ```mermaid
 sequenceDiagram
     autonumber
     actor User as Khách hàng (Web UI)
-    participant API as FBS Spring Boot API
+    participant API as FBS Express.js API
     participant Redis as Redis Cache & Lock
-    participant DB as PostgreSQL 16
+    participant DB as MySQL 8.0
     participant GDS as Hãng bay / GDS
 
     User->>API: POST /public/flights/search
@@ -254,8 +254,8 @@ sequenceDiagram
 sequenceDiagram
     autonumber
     actor User as Khách hàng (Web UI)
-    participant API as FBS Spring Boot API
-    participant DB as PostgreSQL 16
+    participant API as FBS Express.js API
+    participant DB as MySQL 8.0
     participant PG as Cổng Thanh toán
     participant Worker as Async Ticketing Worker
     participant GDS as Hãng bay / GDS
@@ -305,7 +305,7 @@ sequenceDiagram
 sequenceDiagram
     autonumber
     participant Cron as Auto-Expiration Worker (60s)
-    participant DB as PostgreSQL 16
+    participant DB as MySQL 8.0
     participant PG as Cổng Thanh toán
     participant API as FBS Webhook Handler
     participant CS as CSKH Portal (ADM-03)
@@ -335,7 +335,7 @@ sequenceDiagram
     autonumber
     actor Staff as CSKH (CS_STAFF)
     participant API as FBS Admin API
-    participant DB as PostgreSQL 16
+    participant DB as MySQL 8.0
     participant PG as Cổng Thanh toán
     participant Notif as Email / SMS Service
 
@@ -634,7 +634,7 @@ flowchart TB
     subgraph K8s["Kubernetes Cluster (Auto-scaling 2–20 Stateless Pods, CPU > 70%)"]
         GW["API Gateway / Ingress<br/>Rate Limiting + Bot Protection + JWT"]
 
-        subgraph CoreApp["FBS Spring Boot 3.x Stateless Services"]
+        subgraph CoreApp["FBS Node.js / Express.js Stateless Services"]
             AUTH["Auth & Member Module"]
             SEARCH["Search, Re-price & Pricing Engine"]
             BOOK["Booking, Seat Lock & MMB Engine"]
@@ -650,7 +650,7 @@ flowchart TB
     end
 
     subgraph DataLayer["Tầng Dữ liệu & Lưu trữ"]
-        PGSQL[("PostgreSQL 16+<br/>17 Tables · Flyway · RPO <= 15p")]
+        MYSQL[("MySQL 8.0+<br/>17 Tables · Sequelize Migrations · RPO <= 15p")]
         REDIS[("Redis Cluster<br/>Redlock 30s · Fare Cache 15p · OTP")]
         S3[("AWS S3 Private Storage<br/>PDF E-Ticket + Presigned URL")]
     end
@@ -670,9 +670,9 @@ flowchart TB
     ADM --> GW
     GW --> AUTH & SEARCH & BOOK & PAY & OPS
 
-    AUTH & SEARCH & BOOK & PAY & OPS --> PGSQL
+    AUTH & SEARCH & BOOK & PAY & OPS --> MYSQL
     AUTH & SEARCH & BOOK --> REDIS
-    W_TTL & W_TKT & W_RPT --> PGSQL
+    W_TTL & W_TKT & W_RPT --> MYSQL
     W_TKT --> S3
 
     SEARCH & BOOK & W_TKT <--> GDS

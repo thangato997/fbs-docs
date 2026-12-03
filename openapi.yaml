@@ -6,7 +6,7 @@ info:
     name: Proprietary
     url: https://github.com/thangato997/fbs-docs
   description: |
-    RESTful API Contract cho hệ thống Website Đặt vé Máy bay (Spring Boot 3.x).
+    RESTful API Contract cho hệ thống Website Đặt vé Máy bay (Node.js + Express.js TypeScript).
     Hỗ trợ import trực tiếp vào Swagger UI, Swagger Editor và Postman.
 
     Quy ước chung:
@@ -16,11 +16,11 @@ info:
     - Tiền tệ mặc định là `VND` (làm tròn hàng đơn vị).
 servers:
   - url: http://{host}/api/v1
-    description: Local Spring Boot Development Server
+    description: Local Express.js Development Server
     variables:
       host:
         default: localhost:8080
-        description: Địa chỉ host:port của Spring Boot local server
+        description: Địa chỉ host:port của Express.js local server
   - url: https://api.fbs-web.vn/api/v1
     description: Production Server
 
@@ -2764,7 +2764,7 @@ components:
           type: object
           additionalProperties: true
           nullable: true
-          description: Payload callback gốc (JSONB) từ cổng thanh toán phục vụ đối soát và kiểm toán.
+          description: Payload callback gốc (JSON) từ cổng thanh toán phục vụ đối soát và kiểm toán.
 
     AdminBookingDetailData:
       type: object
@@ -3286,7 +3286,7 @@ components:
           type: object
           additionalProperties: true
           nullable: true
-          description: Cấu hình layout hàng/cột/hàng thoát hiểm (JSONB) dùng để sinh seat_inventories.
+          description: Cấu hình layout hàng/cột/hàng thoát hiểm (JSON) dùng để sinh seat_inventories.
 
     AdminFareClassAllocation:
       type: object

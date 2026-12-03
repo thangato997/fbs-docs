@@ -37,7 +37,7 @@ Xây dựng nền tảng thương mại điện tử hàng không **FBS-WEB** hi
 | Khía cạnh Nghiệp vụ | Hiện trạng (As-Is) | Mục tiêu Tương lai với FBS-WEB (To-Be) |
 | :--- | :--- | :--- |
 | **Tìm kiếm & Báo giá** | Báo giá rời rạc, thường chưa gồm thuế/phí; không có lịch giá rẻ linh hoạt. | Tìm kiếm Một chiều / Khứ hồi / Multi-city (2–5 chặng), hiển thị giá **All-in**, tích hợp **Fare Calendar** (cache 15p) và **Re-pricing** thời gian thực. |
-| **Giữ chỗ & Chọn ghế** | Dễ xảy ra tranh chấp ghế ở mùa cao điểm; phải chờ nhân viên xác nhận giữ chỗ thủ công. | Sơ đồ ghế 2D trực quan + Khóa 2 lớp (**Redis 30s** + **PostgreSQL Optimistic Lock**); giữ chỗ **TTL 15 phút** có Worker tự hủy mỗi 60 giây. |
+| **Giữ chỗ & Chọn ghế** | Dễ xảy ra tranh chấp ghế ở mùa cao điểm; phải chờ nhân viên xác nhận giữ chỗ thủ công. | Sơ đồ ghế 2D trực quan + Khóa 2 lớp (**Redis 30s** + **MySQL 8.0 Optimistic Lock**); giữ chỗ **TTL 15 phút** có Worker tự hủy mỗi 60 giây. |
 | **Thanh toán & Xuất vé** | Chuyển khoản thủ công, đối chiếu tay, xuất vé trong giờ hành chính. | Đa phương thức (VNPay QR, MoMo, Napas ATM, Visa/Mastercard 3DS2), **Idempotency-Key**, Webhook **HMAC-SHA256** kích hoạt xuất vé 24/7 và gửi PDF E-Ticket tức thì. |
 | **Xử lý Ngoại lệ** | Đơn trừ tiền lỗi hoặc trễ TTL dễ bị bỏ sót, khách phải gọi điện khiếu nại nhiều lần. | Tự động phân loại `TICKETING_FAILED` / `LATE_PAYMENT` vào hàng đợi ưu tiên (`ADM-03`) kèm cảnh báo CSKH (SLA 30p) và 1-click Retry / Manual Ticket / Refund 100%. |
 | **Hậu mãi & IROPS** | Khách phải gọi tổng đài cho mọi yêu cầu tải lại vé, mua hành lý, đổi/hoàn vé, lấy VAT. | Cổng **Manage My Booking** tự phục vụ + Công cụ **Mass IROPS Notification** gửi đa kênh kèm nút tự xác nhận lịch mới hoặc hoàn/đổi miễn phí. |
@@ -48,7 +48,7 @@ Xây dựng nền tảng thương mại điện tử hàng không **FBS-WEB** hi
 ## 4. Các Bên Liên quan & Ma trận RACI (Stakeholder Analysis)
 
 ### 4.1. Danh sách Các Bên Liên quan
-- **Nội bộ:** Ban Lãnh đạo / Product Owner (Sponsor), Business Analyst / System Architect, Engineering Team (Backend Spring Boot, Frontend Web, DevOps), QA/QC, Bộ phận CSKH & Xuất vé (`CS_STAFF`), Bộ phận Vận hành & Giá vé (`OPS_ADMIN`), Bộ phận Kế toán & Kiểm soát nội bộ (`SUPER_ADMIN`).
+- **Nội bộ:** Ban Lãnh đạo / Product Owner (Sponsor), Business Analyst / System Architect, Engineering Team (Backend Node.js/Express, Frontend Web, DevOps), QA/QC, Bộ phận CSKH & Xuất vé (`CS_STAFF`), Bộ phận Vận hành & Giá vé (`OPS_ADMIN`), Bộ phận Kế toán & Kiểm soát nội bộ (`SUPER_ADMIN`).
 - **Bên ngoài:** Khách hàng cá nhân & doanh nghiệp (`GUEST`, `MEMBER`), Hãng hàng không & Hệ thống GDS/NDC (Amadeus, Sabre, Direct Connect), Cổng thanh toán (VNPay, MoMo, Napas, CyberSource), Nhà cung cấp Hóa đơn điện tử (Viettel S-Invoice / VNPT E-Invoice), Nhà cung cấp Email/SMS/ZNS (SendGrid/AWS SES).
 
 ### 4.2. Ma trận Trách nhiệm (RACI Matrix)
@@ -124,7 +124,7 @@ $$\text{GrandTotal} = \sum_{i=1}^{N} (\text{BaseFare}_i + \text{Tax}_i + \text{S
 | **BR-11** | Áp dụng Promo Code | Tối đa `01` mã giảm giá/đơn; không cộng dồn chiết khấu đại lý. | Kiểm soát ngân sách marketing & biên lợi nhuận |
 | **BR-12** | Phí dịch vụ không hoàn | Phí dịch vụ/Markup không hoàn lại khi khách tự nguyện hủy vé (trừ IROPS). | Bảo vệ chi phí vận hành OTA |
 | **BR-13** | Xử lý Thanh toán muộn | Tiền về sau khi đơn `EXPIRED` → `LATE_PAYMENT`, cấm tự xuất vé, CSKH hoàn/đặt lại. | Ngăn xuất vé sai giá hoặc vượt tồn kho |
-| **BR-14** | Hiển thị giờ địa phương | Hiển thị giờ địa phương sân bay (kèm GMT); lưu DB theo chuẩn UTC (`TIMESTAMPTZ`). | Tránh nhầm giờ bay xuyên múi giờ |
+| **BR-14** | Hiển thị giờ địa phương | Hiển thị giờ địa phương sân bay (kèm GMT); lưu DB theo chuẩn UTC (`DATETIME(3)`). | Tránh nhầm giờ bay xuyên múi giờ |
 | **BR-15** | Thời hạn xuất hóa đơn VAT | Chỉ nhận yêu cầu xuất hóa đơn VAT trong vòng `72 giờ` từ thời điểm xuất vé (`issued_at`). | Tuân thủ quy trình chốt thuế & kế toán |
 
 ---
@@ -133,7 +133,7 @@ $$\text{GrandTotal} = \sum_{i=1}^{N} (\text{BaseFare}_i + \text{Tax}_i + \text{S
 
 | Mã Rủi ro | Mô tả Rủi ro | Mức độ Ảnh hưởng | Xác suất | Biện pháp Giảm thiểu (Mitigation Plan) |
 | :---: | :--- | :---: | :---: | :--- |
-| **RSK-01** | **Tranh chấp ghế đồng thời (Double-Booking)** trong đợt mở bán vé rẻ / cao điểm Tết | Rất cao | Cao | Áp dụng khóa 2 lớp: Redis Redlock 30s trên Seat Map + Optimistic Locking (`@Version`) trên `seat_inventories` và `flight_fare_classes`. |
+| **RSK-01** | **Tranh chấp ghế đồng thời (Double-Booking)** trong đợt mở bán vé rẻ / cao điểm Tết | Rất cao | Cao | Áp dụng khóa 2 lớp: Redis Redlock 30s trên Seat Map + Optimistic Locking (cột `version`) trên `seat_inventories` và `flight_fare_classes`. |
 | **RSK-02** | **API Hãng bay / GDS gián đoạn hoặc timeout** sau khi khách đã thanh toán | Rất cao | Trung bình | Tích hợp Circuit Breaker + Exponential Backoff; cô lập đơn lỗi vào `TICKETING_FAILED`, bật cảnh báo CSKH (SLA 30p) để Retry / Manual Ticket / Refund 100%. |
 | **RSK-03** | **Thanh toán trễ (Late Payment)** khi webhook về đúng lúc đơn hết hạn TTL 15 phút | Cao | Trung bình | Tuyệt đối không xuất vé mù quáng (`BR-13`); chuyển trạng thái `LATE_PAYMENT` và kích hoạt quy trình hoàn tiền 100% hoặc xác nhận đặt lại. |
 | **RSK-04** | **Lộ lọt dữ liệu nhạy cảm / Gian lận thẻ thanh toán** | Rất cao | Thấp | Tuân thủ **PCI-DSS SAQ-A** (không lưu số thẻ/CVV, dùng 3DS2 + Iframe/Redirect của cổng thanh toán); mã hóa AES-256 trường CCCD/Hộ chiếu; xác thực HMAC-SHA256 cho Webhook; chống Bot scraping. |
