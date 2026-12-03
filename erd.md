@@ -1,7 +1,7 @@
 # Biểu đồ Quan hệ Thực thể & Từ điển Dữ liệu (ERD & Data Dictionary) – Flight Booking System (FBS)
 
 **Dự án:** Website Đặt vé Máy bay – Flight Booking System (`FBS-WEB`)  
-**Phiên bản:** 1.0 | **Ngày lập:** 29/11/2026 | **Hệ quản trị CSDL:** PostgreSQL 16+  
+**Phiên bản:** 1.1 | **Ngày cập nhật:** 03/12/2026 | **Hệ quản trị CSDL:** MySQL 8.0+ (InnoDB, `utf8mb4_unicode_ci`)  
 **Tài liệu tham chiếu:** [`database-design.md`](./database-design.md) · [`crud-matrix.md`](./crud-matrix.md) · [`srs.md`](./srs.md) · [`uml-diagrams.md`](./uml-diagrams.md)
 
 ---
@@ -9,10 +9,10 @@
 ## 1. Tổng quan Kiến trúc Dữ liệu (Conceptual Overview)
 
 Cơ sở dữ liệu **FBS-WEB** gồm **17 bảng cốt lõi** chia thành **5 phân hệ nghiệp vụ**, tuân thủ các chuẩn kỹ thuật sau:
-- **Khóa chính (Primary Key):** Thống nhất `BIGSERIAL` (`id BIGINT`) cho toàn bộ 17 bảng.
-- **Thời gian (Timezone Standard — `BR-14`):** Lưu trữ `TIMESTAMPTZ` theo chuẩn UTC; mỗi sân bay lưu `timezone` chuẩn IANA (ví dụ `Asia/Ho_Chi_Minh`) để quy đổi giờ địa phương tại tầng hiển thị.
-- **Tiền tệ:** Dùng `NUMERIC(15, 2)` (tuyệt đối không dùng `FLOAT`/`DOUBLE`) tránh sai số làm tròn tài chính.
-- **Chống xung đột đồng thời (`NFR-04`):** Cột `version BIGINT` (Optimistic Locking `@Version`) trên `flight_fare_classes` và `seat_inventories`.
+- **Khóa chính (Primary Key):** Thống nhất `BIGINT UNSIGNED AUTO_INCREMENT` (`id BIGINT UNSIGNED`) cho toàn bộ 17 bảng.
+- **Thời gian (Timezone Standard — `BR-14`):** Lưu trữ `DATETIME(3)` theo chuẩn UTC; mỗi sân bay lưu `timezone` chuẩn IANA (ví dụ `Asia/Ho_Chi_Minh`) để quy đổi giờ địa phương tại tầng hiển thị.
+- **Tiền tệ:** Dùng `DECIMAL(15, 2)` (tuyệt đối không dùng `FLOAT`/`DOUBLE`) tránh sai số làm tròn tài chính.
+- **Chống xung đột đồng thời (`NFR-04`):** Cột `version BIGINT` (Optimistic Locking `version: true` trong Sequelize) trên `flight_fare_classes` và `seat_inventories`.
 - **Idempotency & Bảo mật (`BR-10`, `NFR-03`):** `UNIQUE(idempotency_key)` trên `bookings` và `payments`; mã hóa **AES-256** cho `document_number` trên `saved_passengers` và `booking_passengers`; `audit_logs` bất biến (append-only).
 
 ---
@@ -68,10 +68,10 @@ erDiagram
         varchar role "MEMBER | CS_STAFF | OPS_ADMIN | SUPER_ADMIN"
         varchar status "PENDING_VERIFY | ACTIVE | LOCKED | DISABLED"
         int failed_attempts "default 0"
-        timestamptz locked_until "lock 15m after 5 fails"
+        datetime locked_until "lock 15m after 5 fails"
         int loyalty_points "default 0"
-        timestamptz created_at
-        timestamptz updated_at
+        datetime created_at
+        datetime updated_at
     }
 
     saved_passengers {
@@ -85,7 +85,7 @@ erDiagram
         char nationality "ISO-2, default VN"
         varchar document_number "AES-256 encrypted"
         date passport_expiry "nullable"
-        timestamptz created_at
+        datetime created_at
     }
 
     users ||--o{ saved_passengers : "has saved"
@@ -117,7 +117,7 @@ erDiagram
         bigint airline_id FK
         varchar model_name "e.g. A321neo"
         int seat_capacity "CHECK > 0"
-        jsonb seat_map_config "layout rows/cols/exit"
+        json seat_map_config "layout rows/cols/exit"
     }
 
     flights {
@@ -129,11 +129,11 @@ erDiagram
         bigint arrival_airport_id FK "!= departure"
         varchar departure_terminal
         varchar arrival_terminal
-        timestamptz departure_time "UTC"
-        timestamptz arrival_time "UTC, > departure"
+        datetime departure_time "UTC"
+        datetime arrival_time "UTC, > departure"
         varchar status "ON_TIME | DELAYED | CANCELLED | DEPARTED"
-        timestamptz created_at
-        timestamptz updated_at
+        datetime created_at
+        datetime updated_at
     }
 
     flight_fare_classes {
@@ -142,15 +142,15 @@ erDiagram
         varchar cabin_class "ECONOMY | PREMIUM_ECONOMY | BUSINESS | FIRST"
         varchar class_code UK "unique with flight_id"
         varchar fare_family_name
-        numeric base_fare "NUMERIC(15,2)"
-        numeric tax_amount
-        numeric surcharge
+        decimal base_fare "DECIMAL(15,2)"
+        decimal tax_amount
+        decimal surcharge
         int carry_on_kg "default 7"
         int checked_baggage_kg "default 0"
         boolean refundable
         boolean exchangeable
-        numeric refund_fee
-        numeric exchange_fee
+        decimal refund_fee
+        decimal exchange_fee
         int seats_capacity
         int seats_available
         bigint version "Optimistic Lock"
@@ -162,9 +162,9 @@ erDiagram
         varchar seat_number UK "unique with flight_id"
         varchar cabin_class
         varchar seat_type "STANDARD | EXTRA_LEGROOM | EXIT_ROW | FRONT"
-        numeric extra_fee
+        decimal extra_fee
         varchar status "AVAILABLE | LOCKED | BOOKED | BLOCKED"
-        bigint version "JPA @Version"
+        bigint version "Sequelize version"
     }
 
     airlines ||--o{ aircrafts : "owns"
@@ -189,18 +189,18 @@ erDiagram
         varchar contact_email
         varchar contact_phone
         varchar status "13 BookingStatus states"
-        numeric total_base_fare
-        numeric total_tax
-        numeric total_service_fee
-        numeric total_ancillary
-        numeric discount_amount
-        numeric grand_total "CHECK >= 0"
+        decimal total_base_fare
+        decimal total_tax
+        decimal total_service_fee
+        decimal total_ancillary
+        decimal discount_amount
+        decimal grand_total "CHECK >= 0"
         char currency "default VND"
         varchar idempotency_key UK "UUIDv4"
-        timestamptz ttl_expires_at "15m TTL"
-        jsonb vat_invoice_info "nullable"
-        timestamptz created_at
-        timestamptz updated_at
+        datetime ttl_expires_at "15m TTL"
+        json vat_invoice_info "nullable"
+        datetime created_at
+        datetime updated_at
     }
 
     booking_segments {
@@ -232,7 +232,7 @@ erDiagram
         bigint booking_segment_id FK "ON DELETE CASCADE"
         char ticket_number UK "13 digits"
         varchar status "ISSUED | VOID | REFUNDED | EXCHANGED"
-        timestamptz issued_at
+        datetime issued_at
     }
 
     booking_ancillaries {
@@ -241,8 +241,8 @@ erDiagram
         bigint booking_segment_id FK "ON DELETE CASCADE"
         varchar ancillary_type "BAGGAGE | SEAT | MEAL | INSURANCE"
         varchar ancillary_code
-        numeric amount "CHECK >= 0"
-        jsonb details "seatNumber or weightKg"
+        decimal amount "CHECK >= 0"
+        json details "seatNumber or weightKg"
     }
 
     bookings ||--|{ booking_segments : "has segments"
@@ -262,13 +262,13 @@ erDiagram
         bigint id PK
         varchar code UK "max 40"
         varchar discount_type "FIXED | PERCENT"
-        numeric discount_value "CHECK > 0"
-        numeric min_order_value "default 0"
-        numeric max_discount "nullable"
+        decimal discount_value "CHECK > 0"
+        decimal min_order_value "default 0"
+        decimal max_discount "nullable"
         int usage_limit "CHECK > 0"
         int used_count "default 0"
-        timestamptz start_date
-        timestamptz end_date "> start_date"
+        datetime start_date
+        datetime end_date "> start_date"
         boolean is_active "default TRUE"
     }
 
@@ -279,11 +279,11 @@ erDiagram
         varchar transaction_ref UK
         varchar gateway_trans_id
         varchar idempotency_key UK "UUIDv4"
-        numeric amount "CHECK > 0"
+        decimal amount "CHECK > 0"
         varchar status "PENDING | SUCCESS | FAILED | REFUNDED"
-        jsonb raw_callback "IPN payload"
-        timestamptz paid_at
-        timestamptz created_at
+        json raw_callback "IPN payload"
+        datetime paid_at
+        datetime created_at
     }
 
     refund_exchange_requests {
@@ -291,15 +291,15 @@ erDiagram
         bigint booking_id FK
         varchar request_type "REFUND | EXCHANGE"
         boolean is_involuntary "TRUE if IROPS"
-        numeric penalty_fee
-        numeric fare_difference
-        numeric refund_amount
+        decimal penalty_fee
+        decimal fare_difference
+        decimal refund_amount
         text reason
         varchar status "PENDING | APPROVED_REFUNDING | COMPLETED | REJECTED"
         bigint approved_by FK "users.id"
         text staff_note
-        timestamptz created_at
-        timestamptz updated_at
+        datetime created_at
+        datetime updated_at
     }
 
     audit_logs {
@@ -308,10 +308,10 @@ erDiagram
         varchar action "e.g. BOOKING_STATUS_CHANGED"
         varchar entity_name "e.g. bookings"
         bigint entity_id
-        jsonb old_values
-        jsonb new_values
+        json old_values
+        json new_values
         varchar ip_address
-        timestamptz created_at "Append-only >= 5 yrs"
+        datetime created_at "Append-only >= 5 yrs"
     }
 
     bookings {
@@ -366,7 +366,7 @@ erDiagram
 
 ---
 
-## 5. Từ điển Ràng buộc, Chỉ mục Hiệu năng & Cấu trúc JSONB
+## 5. Từ điển Ràng buộc, Chỉ mục Hiệu năng & Cấu trúc JSON
 
 ### 5.1. Danh sách Chỉ mục (Indexes) Trọng yếu
 
@@ -384,9 +384,9 @@ erDiagram
 | `idx_refund_req_status` | `refund_exchange_requests` | `(status, created_at)` | Sắp xếp hàng đợi duyệt Hoàn/Đổi FIFO tại `ADM-04` |
 | `idx_audit_entity` | `audit_logs` | `(entity_name, entity_id, created_at DESC)` | Hiển thị Audit Timeline chi tiết từng đơn hàng tại `ADM-02` |
 
-### 5.2. Chuẩn Cấu trúc Các Cột `JSONB`
+### 5.2. Chuẩn Cấu trúc Các Cột `JSON`
 
-| Bảng & Cột | Cấu trúc JSONB chuẩn | Ví dụ minh họa |
+| Bảng & Cột | Cấu trúc JSON chuẩn | Ví dụ minh họa |
 | :--- | :--- | :--- |
 | `aircrafts.seat_map_config` | `{ rows, columns, exitRows[], cabins: [{ class, fromRow, toRow, layout }] }` | `{"rows": 32, "columns": ["A","B","C","D","E","F"], "exitRows": [12, 13]}` |
 | `bookings.vat_invoice_info` | `{ taxCode, companyName, address, email, invoiceNumber, issuedAt }` | `{"taxCode": "0312345678", "companyName": "Cong ty ABC", "email": "kt@abc.vn"}` |

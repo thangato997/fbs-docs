@@ -36,10 +36,10 @@
 | 2 | Tài khoản | `saved_passengers` | — | C, R(own), U(own), D(own) | — | — | R(all) | Chỉ `MEMBER` quản lý danh sách của chính mình (`FR-04`); `document_number` mã hóa AES-256 (`NFR-03`); xóa cascade khi xóa user. |
 | 3 | Danh mục | `airlines` | R(pub) | R(pub) | R(all) | C, R(all), U, SD | C, R(all), U, SD | Cấm xóa nếu đang có `flights` active (`FR-26`); tắt hoạt động bằng `is_active = FALSE`. |
 | 4 | Danh mục | `airports` | R(pub) | R(pub) | R(all) | C, R(all), U, SD | C, R(all), U, SD | Cấm xóa nếu đang được tham chiếu bởi `flights` (`FR-26`); lưu chuẩn IANA `timezone` (`BR-14`). |
-| 5 | Danh mục | `aircrafts` | R(pub) | R(pub) | R(all) | C, R(all), U, SD | C, R(all), U, SD | Lưu cấu hình sơ đồ ghế trong `seat_map_config` (JSONB); `seat_capacity > 0`. |
+| 5 | Danh mục | `aircrafts` | R(pub) | R(pub) | R(all) | C, R(all), U, SD | C, R(all), U, SD | Lưu cấu hình sơ đồ ghế trong `seat_map_config` (JSON); `seat_capacity > 0`. |
 | 6 | Lịch bay | `flights` | R(pub) | R(pub) | R(all) | C, R(all), U | C, R(all), U | Không xóa chuyến đã có đơn; cập nhật trạng thái `ON_TIME`/`DELAYED`/`CANCELLED` (`FR-27`); lưu giờ UTC. |
-| 7 | Lịch bay | `flight_fare_classes` | R(pub) | R(pub) | R(all) | C, R(all), U | C, R(all), U | Có `@Version` Optimistic Lock; tổng `seats_capacity ≤ aircraft.seat_capacity`; không giảm thấp hơn số đã bán. |
-| 8 | Kho ghế | `seat_inventories` | R(pub), U(SYS lock) | R(pub), U(SYS lock) | R(all), U(block) | C, R(all), U(block) | C, R(all), U | Khóa 2 lớp (Redis 30s + `@Version`); trạng thái `AVAILABLE` / `LOCKED` / `BOOKED` / `BLOCKED` (`NFR-04`). |
+| 7 | Lịch bay | `flight_fare_classes` | R(pub) | R(pub) | R(all) | C, R(all), U | C, R(all), U | Có `version` Optimistic Lock; tổng `seats_capacity ≤ aircraft.seat_capacity`; không giảm thấp hơn số đã bán. |
+| 8 | Kho ghế | `seat_inventories` | R(pub), U(SYS lock) | R(pub), U(SYS lock) | R(all), U(block) | C, R(all), U(block) | C, R(all), U | Khóa 2 lớp (Redis 30s + `version`); trạng thái `AVAILABLE` / `LOCKED` / `BOOKED` / `BLOCKED` (`NFR-04`). |
 | 9 | Khuyến mãi | `promotions` | R(validate) | R(validate) | R(all) | C, R(all), U, SD | C, R(all), U, SD | Tối đa 1 mã/đơn (`BR-11`); `used_count` do hệ thống tăng/giảm nguyên tử; vô hiệu hóa bằng `is_active = FALSE`. |
 | 10 | Đặt chỗ | `bookings` | C, R(pnr), U(VAT/IROPS) | C, R(own), U(VAT/IROPS) | R(all), U(status) | R(all), U(status) | R(all), U(status) | **Cấm xóa cứng**; chuyển đổi theo 13 trạng thái Booking State Machine; `idempotency_key` duy nhất; TTL 15p (`BR-08`). |
 | 11 | Đặt chỗ | `booking_segments` | C(via booking), R(pnr) | C(via booking), R(own) | R(all), U(exchange) | R(all) | R(all) | Gắn liền vòng đời `bookings`; chỉ cập nhật khi Reissue/Đổi chuyến bay (`FR-24`). |
@@ -132,8 +132,8 @@
 2. **Chính sách Bất biến (Append-only Immutability):**
    - `audit_logs` chỉ cho phép `INSERT` từ tầng ứng dụng/event listener; thu hồi quyền `UPDATE` và `DELETE` ở mức Database Role, lưu trữ tối thiểu **5 năm** (`NFR-03`).
 3. **Kiểm soát Đồng thời (Concurrency Control):**
-   - `seat_inventories` và `flight_fare_classes` sử dụng cột `version BIGINT` (`@Version` trong JPA) kết hợp khóa Redis 30s để bảo đảm tỷ lệ bán trùng ghế = **0%** (`NFR-04`).
+   - `seat_inventories` và `flight_fare_classes` sử dụng cột `version BIGINT` (`version: true` trong Sequelize) kết hợp khóa Redis 30s để bảo đảm tỷ lệ bán trùng ghế = **0%** (`NFR-04`).
    - `bookings.idempotency_key` và `payments.idempotency_key` có ràng buộc `UNIQUE` ngăn tạo đơn hoặc trừ tiền trùng lặp (`BR-10`).
 4. **Bảo mật Dữ liệu Nhạy cảm (PII Encryption):**
-   - Trường `document_number` trong `saved_passengers` và `booking_passengers` bắt buộc mã hóa **AES-256-GCM** trước khi lưu vào PostgreSQL (`NFR-03`).
+   - Trường `document_number` trong `saved_passengers` và `booking_passengers` bắt buộc mã hóa **AES-256-GCM** trước khi lưu vào MySQL 8.0 (`NFR-03`).
    - Tuyệt đối không có cột lưu số thẻ ngân hàng, mã CVV/CVC hay ngày hết hạn thẻ ở bất kỳ bảng nào (tuân thủ **PCI-DSS SAQ-A**).

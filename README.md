@@ -21,7 +21,7 @@ Kho tài liệu dùng chung cho cả 2 repository **Backend** (`thangato997/fbs-
 | Tài liệu | Nội dung | Dùng khi |
 | :--- | :--- | :--- |
 | [`uml-diagrams.md`](./uml-diagrams.md) | Bộ biểu đồ UML (Use Case, Activity, Sequence, State 13 trạng thái, Class, Deployment) | Thiết kế kiến trúc, luồng tuần tự & vòng đời trạng thái |
-| [`erd.md`](./erd.md) | Biểu đồ ERD (Mermaid) tổng thể 17 bảng, 5 phân hệ chi tiết & Data Dictionary | Tra cứu quan hệ FK, cardinality, index & chuẩn JSONB |
+| [`erd.md`](./erd.md) | Biểu đồ ERD (Mermaid) tổng thể 17 bảng, 5 phân hệ chi tiết & Data Dictionary | Tra cứu quan hệ FK, cardinality, index & chuẩn JSON |
 | [`use-cases.md`](./use-cases.md) | Đặc tả chi tiết 14 Use Cases (`UC-01`..`UC-14`, phủ 100% `FR-01`..`FR-37`) | Thiết kế test case (QA/UAT) & rà soát luồng chính/thay thế/ngoại lệ |
 | [`srs.md`](./srs.md) / [`srs-fbs-web.docx`](./srs-fbs-web.docx) | Đặc tả nghiệp vụ & yêu cầu phần mềm (SRS v1.0 — bản Markdown & bản Word gốc) | Tra cứu FR-01..37, BR-01..15, NFR-01..05, RTM |
 | [`wireframe-spec.md`](./wireframe-spec.md) & [Figma UI/UX](https://www.figma.com/design/emtKwT5vAGs9UcCxC5DgJS/FBS-WEB-Flight-Booking-System-%E2%80%94-UI-UX--Vexere-Design-System-?m=auto&t=j2mGiuuXKrBwI1Lg-1) | Luồng màn hình, input, validation (`SCR-01`..`13`, `ADM-02`..`08`) & thiết kế UI | Code giao diện UI & client-side validation |
@@ -29,7 +29,7 @@ Kho tài liệu dùng chung cho cả 2 repository **Backend** (`thangato997/fbs-
 ### Tài liệu Thiết kế Kỹ thuật (Engineering Specs)
 | Tài liệu | Nội dung | Dùng khi |
 | :--- | :--- | :--- |
-| [`database-design.md`](./database-design.md) | PostgreSQL 16 DDL (17 bảng) & Spring Boot 3.x JPA Entities | Làm `BE-02`, Flyway migration, kiểm tra cột & index |
+| [`database-design.md`](./database-design.md) | MySQL 8.0 DDL (17 bảng) & Sequelize TypeScript Models | Làm `BE-02`, Sequelize migrations, kiểm tra cột & index |
 | [`openapi.yaml`](./openapi.yaml) | OpenAPI 3.0.3 Contract (48 path, 51 operations, 97 schema) | **Contract-first**: sinh TS types, MSW mock, Swagger |
 
 ---
