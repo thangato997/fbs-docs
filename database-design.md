@@ -6,7 +6,7 @@
 - Ma trận CRUD & Phân quyền Dữ liệu: [`crud-matrix.md`](./crud-matrix.md)  
 - API Contract: [`openapi.yaml`](./openapi.yaml)
 
-**Công nghệ mục tiêu:** MySQL 8.0+ (InnoDB, `utf8mb4_unicode_ci`), `sequelize-cli` Migrations (`0001-init-fbs-schema`), Node.js 20 LTS + Express.js (TypeScript), Sequelize ORM v6 (`mysql2`).
+**Công nghệ mục tiêu:** MySQL 8.0+ (InnoDB, `utf8mb4_unicode_ci`), `sequelize-cli` Migrations (`0001-init-fbs-schema`), Node.js 26 LTS + Express.js (TypeScript), Sequelize ORM v6 (`mysql2`).
 
 ## 1. Tổng quan Quan hệ Thực thể (ERD Summary)
 
