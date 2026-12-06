@@ -1563,6 +1563,15 @@ components:
           type: string
           example: SANVE300 — Đã áp dụng giảm 300.000đ
 
+    UpdateBookingVoucherRequest:
+      type: object
+      properties:
+        promoCode:
+          type: string
+          nullable: true
+          description: Mã giảm giá cần áp dụng; truyền null hoặc chuỗi rỗng để hủy voucher đang áp dụng.
+          example: SANVE300
+
     CreateBookingRequest:
       type: object
       required: [repriceToken, contact, segments, passengers]
@@ -1668,6 +1677,11 @@ components:
           type: string
           nullable: true
           example: SANVE300
+        sessionId:
+          type: string
+          nullable: true
+          description: Session ID của client để claim Redis seat lock (30s) của chính phiên hiện tại, tránh tự chặn 409.
+          example: sess_7a8b9c0d
 
     BookingPriceBreakdown:
       type: object
@@ -3587,6 +3601,139 @@ components:
           type: string
           example: Báo cáo lớn hơn 10.000 dòng đang được xử lý bất đồng bộ và sẽ gửi link tải qua Email.
 
+    AdminVoucherItem:
+      type: object
+      required: [id, code, discountType, discountValue, minOrderValue, usageLimit, usedCount, startDate, endDate, isActive]
+      properties:
+        id:
+          type: integer
+          format: int64
+          example: 1
+        code:
+          type: string
+          example: SANVE300
+        discountType:
+          type: string
+          enum: [FIXED, PERCENT]
+          example: FIXED
+        discountValue:
+          type: number
+          example: 300000
+        minOrderValue:
+          type: number
+          example: 1500000
+        maxDiscount:
+          type: number
+          nullable: true
+          example: 500000
+        usageLimit:
+          type: integer
+          example: 100
+        usedCount:
+          type: integer
+          example: 25
+        startDate:
+          type: string
+          format: date-time
+          example: "2026-12-01T00:00:00Z"
+        endDate:
+          type: string
+          format: date-time
+          example: "2026-12-31T23:59:59Z"
+        isActive:
+          type: boolean
+          example: true
+
+    AdminVouchersData:
+      type: object
+      required: [items, pagination]
+      properties:
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/AdminVoucherItem'
+        pagination:
+          $ref: '#/components/schemas/PageMeta'
+
+    CreateVoucherRequest:
+      type: object
+      required: [code, discountType, discountValue, usageLimit, startDate, endDate]
+      properties:
+        code:
+          type: string
+          maxLength: 40
+          example: SANVE300
+        discountType:
+          type: string
+          enum: [FIXED, PERCENT]
+          example: FIXED
+        discountValue:
+          type: number
+          minimum: 1
+          example: 300000
+        minOrderValue:
+          type: number
+          minimum: 0
+          default: 0
+          example: 1500000
+        maxDiscount:
+          type: number
+          nullable: true
+          minimum: 0
+          example: 500000
+        usageLimit:
+          type: integer
+          minimum: 1
+          example: 100
+        startDate:
+          type: string
+          format: date-time
+          example: "2026-12-01T00:00:00Z"
+        endDate:
+          type: string
+          format: date-time
+          example: "2026-12-31T23:59:59Z"
+        isActive:
+          type: boolean
+          default: true
+          example: true
+
+    UpdateVoucherRequest:
+      type: object
+      properties:
+        discountType:
+          type: string
+          enum: [FIXED, PERCENT]
+          example: FIXED
+        discountValue:
+          type: number
+          minimum: 1
+          example: 300000
+        minOrderValue:
+          type: number
+          minimum: 0
+          example: 1500000
+        maxDiscount:
+          type: number
+          nullable: true
+          minimum: 0
+          example: 500000
+        usageLimit:
+          type: integer
+          minimum: 1
+          example: 100
+        startDate:
+          type: string
+          format: date-time
+          example: "2026-12-01T00:00:00Z"
+        endDate:
+          type: string
+          format: date-time
+          example: "2026-12-31T23:59:59Z"
+        isActive:
+          type: boolean
+          example: true
+
 paths:
   # ==================== AUTH ====================
   /auth/register:
@@ -4285,6 +4432,13 @@ paths:
           required: false
           schema:
             $ref: '#/components/schemas/CabinClass'
+        - name: sessionId
+          in: query
+          required: false
+          description: Session ID của client để tính trạng thái lockedByCurrentSession trên sơ đồ ghế.
+          schema:
+            type: string
+            example: sess_7a8b9c0d
       responses:
         '200':
           description: Ma trận ghế kèm trạng thái và phí chọn ghế.
@@ -4454,6 +4608,61 @@ paths:
                 $ref: '#/components/schemas/ApiErrorResponse'
         '409':
           description: Ghế vừa bị đặt (SEAT_ALREADY_LOCKED / OUT_OF_SEATS) hoặc trùng Idempotency-Key.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiErrorResponse'
+
+  /public/bookings/{pnrCode}/voucher:
+    patch:
+      operationId: updateBookingVoucher
+      security: []
+      tags: [Booking]
+      summary: Áp dụng hoặc hủy mã giảm giá (voucher) trên đơn PENDING_PAYMENT (SCR-06)
+      parameters:
+        - name: pnrCode
+          in: path
+          required: true
+          schema: { type: string, example: VX8K9P }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/UpdateBookingVoucherRequest'
+      responses:
+        '200':
+          description: Cập nhật voucher thành công, trả về bảng kê giá mới.
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/BaseSuccessResponse'
+                  - type: object
+                    required: [data]
+                    properties:
+                      data:
+                        $ref: '#/components/schemas/BookingPriceBreakdown'
+        '400':
+          description: Mã không hợp lệ, hết lượt sử dụng hoặc không đủ điều kiện đơn tối thiểu (VOUCHER_INVALID).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiErrorResponse'
+        '404':
+          description: Không tìm thấy đơn đặt chỗ (BOOKING_NOT_FOUND).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiErrorResponse'
+        '409':
+          description: Đơn đặt chỗ không ở trạng thái PENDING_PAYMENT.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiErrorResponse'
+        '410':
+          description: Đơn hàng đã quá hạn TTL 15 phút (TTL_EXPIRED).
           content:
             application/json:
               schema:
@@ -5837,6 +6046,157 @@ paths:
                 $ref: '#/components/schemas/ApiErrorResponse'
         '403':
           description: Không đủ quyền RBAC.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiErrorResponse'
+
+  /admin/vouchers:
+    get:
+      operationId: listAdminVouchers
+      tags: [Admin & CSKH]
+      security: [{ BearerAuth: [] }]
+      summary: Danh sách mã giảm giá / voucher khuyến mãi (ADM-09)
+      parameters:
+        - name: search
+          in: query
+          required: false
+          description: Tìm kiếm theo mã voucher.
+          schema: { type: string }
+        - name: isActive
+          in: query
+          required: false
+          schema: { type: boolean }
+        - name: page
+          in: query
+          schema: { type: integer, default: 0 }
+        - name: size
+          in: query
+          schema: { type: integer, default: 20 }
+      responses:
+        '200':
+          description: Danh sách voucher kèm phân trang.
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/BaseSuccessResponse'
+                  - type: object
+                    required: [data]
+                    properties:
+                      data:
+                        $ref: '#/components/schemas/AdminVouchersData'
+        '401':
+          description: Chưa đăng nhập.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiErrorResponse'
+        '403':
+          description: Không đủ quyền RBAC.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiErrorResponse'
+    post:
+      operationId: createAdminVoucher
+      tags: [Admin & CSKH]
+      security: [{ BearerAuth: [] }]
+      summary: Tạo mã giảm giá / voucher mới (ADM-09)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CreateVoucherRequest'
+      responses:
+        '201':
+          description: Tạo voucher thành công.
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/BaseSuccessResponse'
+                  - type: object
+                    required: [data]
+                    properties:
+                      data:
+                        $ref: '#/components/schemas/AdminVoucherItem'
+        '400':
+          description: Dữ liệu đầu vào không hợp lệ.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiErrorResponse'
+        '401':
+          description: Chưa đăng nhập.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiErrorResponse'
+        '403':
+          description: Không đủ quyền RBAC.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiErrorResponse'
+        '409':
+          description: Mã voucher đã tồn tại.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiErrorResponse'
+
+  /admin/vouchers/{id}:
+    patch:
+      operationId: updateAdminVoucher
+      tags: [Admin & CSKH]
+      security: [{ BearerAuth: [] }]
+      summary: Cập nhật thông tin hoặc bật/tắt trạng thái voucher (ADM-09)
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: integer, format: int64 }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/UpdateVoucherRequest'
+      responses:
+        '200':
+          description: Cập nhật voucher thành công.
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/BaseSuccessResponse'
+                  - type: object
+                    required: [data]
+                    properties:
+                      data:
+                        $ref: '#/components/schemas/AdminVoucherItem'
+        '400':
+          description: Dữ liệu đầu vào không hợp lệ.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiErrorResponse'
+        '401':
+          description: Chưa đăng nhập.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiErrorResponse'
+        '403':
+          description: Không đủ quyền RBAC.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiErrorResponse'
+        '404':
+          description: Không tìm thấy voucher.
           content:
             application/json:
               schema:
