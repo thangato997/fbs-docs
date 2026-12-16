@@ -1,0 +1,33 @@
+name: Sync Submodules
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+jobs:
+  dispatch:
+    name: Dispatch repository_dispatch to FE & BE
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        repo:
+          - thangato997/fbs-backend
+          - thangato997/fbs-frontend
+
+    steps:
+      - name: Validate SUBMODULE_SYNC_TOKEN secret
+        if: ${{ secrets.SUBMODULE_SYNC_TOKEN == '' }}
+        run: |
+          echo "::error::Missing secret SUBMODULE_SYNC_TOKEN (Fine-grained PAT with Contents + Pull requests Read & Write on fbs-backend and fbs-frontend)."
+          exit 1
+
+      - name: Trigger repository_dispatch on ${{ matrix.repo }}
+        env:
+          GH_TOKEN: ${{ secrets.SUBMODULE_SYNC_TOKEN }}
+        run: |
+          gh api "repos/${{ matrix.repo }}/dispatches" \
+            -f event_type="fbs-docs-updated" \
+            -f "client_payload[sha]=${{ github.sha }}" \
+            -f "client_payload[ref]=${{ github.ref_name }}"
