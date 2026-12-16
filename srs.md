@@ -280,7 +280,7 @@ Nguồn dữ liệu IROPS từ Hãng đẩy về qua Webhook/Email. Hệ thống
 | Mã FR | Tên chức năng | Chi tiết yêu cầu & Luồng xử lý | Ràng buộc & Ngoại lệ |
 | :--- | :--- | :--- | :--- |
 | FR-01 | Đăng ký tài khoản | Cho phép người dùng đăng ký tài khoản bằng Email hoặc Số điện thoại. Hệ thống gửi mã OTP (6 chữ số, hiệu lực 3 phút) hoặc link xác thực. Mật khẩu có độ dài ≥ 8 ký tự, chứa chữ hoa, chữ thường, số, ký tự đặc biệt. | Báo lỗi nếu Email/SĐT đã tồn tại trên hệ thống. Khóa gửi OTP quá 5 lần/giờ. |
-| FR-02 | Đăng nhập & Social Auth | Hỗ trợ đăng nhập qua Email/Password và Đăng nhập nhanh bằng Google OAuth2 / Facebook Login. | Khóa tài khoản tạm thời 15 phút nếu nhập sai mật khẩu 5 lần liên tiếp. |
+| FR-02 | Đăng nhập, Đăng xuất & Social Auth | Hỗ trợ đăng nhập qua Email/Password, Đăng nhập nhanh bằng Google OAuth2 / Facebook Login và Đăng xuất an toàn (thu hồi refresh token & vô hiệu hóa access token hiện tại, hỗ trợ đăng xuất toàn bộ thiết bị). | Khóa tài khoản tạm thời 15 phút nếu nhập sai mật khẩu 5 lần liên tiếp. |
 | FR-03 | Quên & Đặt lại Mật khẩu | Người dùng yêu cầu reset pass via Email. Hệ thống sinh Token khôi phục ngẫu nhiên (chỉ dùng 1 lần, hết hạn sau 15 phút). | Token vô hiệu ngay sau khi đặt lại mật khẩu thành công. |
 | FR-04 | Danh sách Hành khách đã lưu | Cho phép khách hàng lưu trước thông tin người thân (Họ tên, Ngày sinh, Giấy tờ tùy thân, Số thẻ khách hàng thân thiết) vào mục Saved Passengers. | Tự động Validate định dạng tên không dấu và logic ngày sinh/độ tuổi. |
 | FR-05 | Lịch sử Đặt vé & Tích điểm | Đã đăng nhập có thể xem danh sách vé: Sắp bay, Đang đi, Đã hủy. Hiển thị số điểm thưởng đã tích lũy và quy đổi. | Điểm thưởng chỉ được cộng sau khi chuyến bay hoàn tất cất cánh (Flight Departed). |

@@ -26,7 +26,7 @@ servers:
 
 tags:
   - name: Auth
-    description: Đăng ký, đăng nhập, OTP, OAuth2 và khôi phục mật khẩu (SCR-08)
+    description: Đăng ký, đăng nhập, đăng xuất, OTP, OAuth2 và khôi phục mật khẩu (SCR-08)
   - name: Member
     description: Hồ sơ thành viên, hành khách đã lưu và lịch sử đặt vé (SCR-09, SCR-10)
   - name: Flights
@@ -268,6 +268,18 @@ components:
           type: string
           description: Refresh token nhận từ /auth/login hoặc /auth/oauth2/google (hiệu lực 7 ngày).
           example: rt_8f7a6d5c4b3a2910
+
+    LogoutRequest:
+      type: object
+      properties:
+        refreshToken:
+          type: string
+          description: Refresh token của phiên hiện tại cần thu hồi trong `auth_tokens`. Bỏ qua nếu `allDevices = true`.
+          example: rt_8f7a6d5c4b3a2910
+        allDevices:
+          type: boolean
+          default: false
+          description: Nếu `true`, thu hồi toàn bộ refresh token đang hoạt động của người dùng trên mọi thiết bị.
 
     RegisterRequest:
       type: object
@@ -3894,6 +3906,39 @@ paths:
                 $ref: '#/components/schemas/ApiErrorResponse'
         '401':
           description: Refresh token không hợp lệ, đã bị thu hồi hoặc đã hết hạn (TOKEN_EXPIRED / UNAUTHORIZED).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiErrorResponse'
+
+  /auth/logout:
+    post:
+      operationId: logoutAuthSession
+      tags: [Auth]
+      security: [{ BearerAuth: [] }]
+      summary: Đăng xuất phiên hiện tại hoặc toàn bộ thiết bị
+      description: Thu hồi refresh token tương ứng trong `auth_tokens` (hoặc toàn bộ phiên của người dùng nếu `allDevices = true`) và đưa access token hiện tại vào Redis blacklist cho đến hết thời hạn `exp`.
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/LogoutRequest'
+      responses:
+        '200':
+          description: Đăng xuất thành công.
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/BaseSuccessResponse'
+                  - type: object
+                    required: [data]
+                    properties:
+                      data:
+                        $ref: '#/components/schemas/SimpleMessageData'
+        '401':
+          description: Thiếu access token hoặc token không hợp lệ/đã bị thu hồi (UNAUTHORIZED / TOKEN_EXPIRED).
           content:
             application/json:
               schema:

@@ -54,9 +54,9 @@
 
 ---
 
-## 3. Ma trận Truy vết CRUD theo 51 API Operations (`openapi.yaml`)
+## 3. Ma trận Truy vết CRUD theo API Operations (`openapi.yaml`)
 
-### 3.1. Nhóm Xác thực & Thành viên (13 Operations)
+### 3.1. Nhóm Xác thực & Thành viên (14 Operations)
 
 | Method & Path | Vai trò cho phép | `READ` (Đọc bảng) | `CREATE` (Ghi mới) | `UPDATE` (Cập nhật) | `DELETE` (Xóa) |
 | :--- | :--- | :--- | :--- | :--- | :--- |
@@ -64,6 +64,7 @@
 | `POST /auth/verify-otp` | `GUEST` | `users` | — | `users` (`status`) | — |
 | `POST /auth/login` | `GUEST` | `users` | — | `users` (`failed_attempts`, `locked_until`) | — |
 | `POST /auth/refresh` | `MEMBER`..`SUPER_ADMIN` | `users` | — | — | — |
+| `POST /auth/logout` | `MEMBER`..`SUPER_ADMIN` | `auth_tokens` | *(Redis `jwt_blacklist:*`)* | `auth_tokens` (`revoked_at`) | — |
 | `POST /auth/oauth2/google` | `GUEST` | `users` | `users` (nếu mới) | — | — |
 | `POST /auth/forgot-password` | `GUEST` | `users` | — | — | — |
 | `POST /auth/reset-password` | `GUEST` | `users` | — | `users` (`password_hash`) | — |
