@@ -15,7 +15,7 @@ Kho tài liệu dùng chung cho cả 2 repository **Backend** (`thangato997/fbs-
 | [`user-interview.md`](./user-interview.md) | Kế hoạch phỏng vấn, 5 User Personas & Tổng hợp Insights → BR/FR | Hiểu bối cảnh người dùng, pain points & động lực tính năng |
 | [`brd.md`](./brd.md) | Tài liệu Yêu cầu Nghiệp vụ (KPI/OKR, As-Is/To-Be, RACI, Pricing, Risks, Roadmap) | Căn chỉnh mục tiêu kinh doanh, phạm vi MVP & quy tắc thương mại |
 | [`io-flow.md`](./io-flow.md) | Luồng Input – Process – Output & sơ đồ DFD (Mermaid) cho 6 phân hệ | Đối chiếu đầu vào, validation, xử lý backend/tích hợp & đầu ra |
-| [`crud-matrix.md`](./crud-matrix.md) | Ma trận CRUD (17 bảng DB × 5 vai trò RBAC × 51 API operations) | Kiểm tra phân quyền dữ liệu, quy tắc xóa mềm & append-only |
+| [`crud-matrix.md`](./crud-matrix.md) | Ma trận CRUD (17 bảng DB × 5 vai trò RBAC × API operations) | Kiểm tra phân quyền dữ liệu, quy tắc xóa mềm & append-only |
 
 ### Module 2 — Tài liệu Chuẩn nghề (BA / SA)
 | Tài liệu | Nội dung | Dùng khi |
@@ -30,7 +30,7 @@ Kho tài liệu dùng chung cho cả 2 repository **Backend** (`thangato997/fbs-
 | Tài liệu | Nội dung | Dùng khi |
 | :--- | :--- | :--- |
 | [`database-design.md`](./database-design.md) | MySQL 8.0 DDL (17 bảng) & Sequelize TypeScript Models | Làm `BE-02`, Sequelize migrations, kiểm tra cột & index |
-| [`openapi.yaml`](./openapi.yaml) | OpenAPI 3.0.3 Contract (48 path, 51 operations, 97 schema) | **Contract-first**: sinh TS types, MSW mock, Swagger |
+| [`openapi.yaml`](./openapi.yaml) | OpenAPI 3.0.3 Contract (52 path, 56 operations) | **Contract-first**: sinh TS types, MSW mock, Swagger |
 
 ---
 

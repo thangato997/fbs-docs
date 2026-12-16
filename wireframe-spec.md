@@ -29,7 +29,7 @@
 ### 2.1. SCR-01: Trang chủ & Form Tìm kiếm Chuyến bay
 
 **Mục đích:** Điểm vào chính để khách hàng thiết lập tiêu chí tìm kiếm chuyến bay (FR-06, FR-07, FR-30).  
-**Bố cục Wireframe:** Header (Logo, Tra cứu đặt chỗ, Đăng nhập/Tài khoản, Chuyển ngôn ngữ VI/EN) → Hero Banner tích hợp Search Widget nổi → Khu vực Chuyến bay phổ biến / Ưu đãi → Footer.
+**Bố cục Wireframe:** Header (Logo, Tra cứu đặt chỗ, Đăng nhập hoặc Account Dropdown khi đã đăng nhập [Hồ sơ cá nhân, Lịch sử đặt vé, Admin Portal nếu có quyền, **Đăng xuất**], Chuyển ngôn ngữ VI/EN; Mobile `< 768px` gom vào Hamburger Drawer) → Hero Banner tích hợp Search Widget nổi → Khu vực Chuyến bay phổ biến / Ưu đãi → Footer.
 
 #### Bảng Trường Nhập liệu (Inputs)
 
@@ -192,6 +192,7 @@
 | **Đăng ký** | Email / SĐT, Họ tên, Mật khẩu, Xác nhận mật khẩu | Email/SĐT chưa tồn tại. Mật khẩu ≥ 8 ký tự gồm chữ hoa, chữ thường, số, ký tự đặc biệt. | "Mật khẩu chưa đạt yêu cầu bảo mật." |
 | **Xác thực OTP** | 6 ô nhập OTP | 6 chữ số, hiệu lực 3 phút. Nút **Gửi lại mã** khóa đếm ngược 60s (tối đa 5 lần/giờ). | "Mã OTP không đúng hoặc đã hết hạn." |
 | **Quên mật khẩu** | Email khôi phục → Mật khẩu mới | Gửi link chứa token dùng 1 lần (hiệu lực 15 phút). | "Liên kết đặt lại mật khẩu đã hết hạn." |
+| **Đăng xuất** *(Header / Drawer / SCR-09)* | Nút **Đăng xuất** / **Đăng xuất mọi thiết bị** | Gọi `POST /auth/logout` thu hồi token trên server, xóa phiên cục bộ (đồng bộ multi-tab) và điều hướng nếu đang ở route yêu cầu đăng nhập. | "Đăng xuất thành công." |
 
 ### 2.9. SCR-11 & SCR-12: Tra cứu Đặt chỗ Công khai & Quản lý Đặt chỗ (MMB)
 
