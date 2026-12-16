@@ -18,10 +18,13 @@ jobs:
 
     steps:
       - name: Validate SUBMODULE_SYNC_TOKEN secret
-        if: ${{ secrets.SUBMODULE_SYNC_TOKEN == '' }}
+        env:
+          SUBMODULE_SYNC_TOKEN: ${{ secrets.SUBMODULE_SYNC_TOKEN }}
         run: |
-          echo "::error::Missing secret SUBMODULE_SYNC_TOKEN (Fine-grained PAT with Contents + Pull requests Read & Write on fbs-backend and fbs-frontend)."
-          exit 1
+          if [ -z "$SUBMODULE_SYNC_TOKEN" ]; then
+            echo "::error::Missing secret SUBMODULE_SYNC_TOKEN (Fine-grained PAT with Contents + Pull requests Read & Write on fbs-backend and fbs-frontend)."
+            exit 1
+          fi
 
       - name: Trigger repository_dispatch on ${{ matrix.repo }}
         env:
