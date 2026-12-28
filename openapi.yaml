@@ -151,6 +151,7 @@ components:
                 - SEAT_ALREADY_LOCKED
                 - IDEMPOTENCY_CONFLICT
                 - TTL_EXPIRED
+                - NOT_FOUND
                 - REFUND_NOT_ALLOWED
                 - EXCHANGE_NOT_ALLOWED
                 - VAT_WINDOW_EXPIRED
@@ -4446,19 +4447,20 @@ paths:
       operationId: getFlightFareRules
       security: []
       tags: [Flights]
-      summary: Xem điều kiện vé tiếng Việt (SCR-03)
+      summary: Xem điều kiện vé song ngữ VI/EN (SCR-03)
       parameters:
+        - $ref: '#/components/parameters/AcceptLanguage'
         - name: flightId
           in: path
           required: true
-          schema: { type: integer, format: int64 }
+          schema: { type: integer, format: int64, minimum: 1 }
         - name: fareClassId
           in: query
           required: true
-          schema: { type: integer, format: int64 }
+          schema: { type: integer, format: int64, minimum: 1 }
       responses:
         '200':
-          description: Chi tiết Fare Rules đã chuẩn hóa tiếng Việt.
+          description: Chi tiết Fare Rules đã chuẩn hóa theo Accept-Language (vi/en).
           content:
             application/json:
               schema:
@@ -4469,8 +4471,14 @@ paths:
                     properties:
                       data:
                         $ref: '#/components/schemas/FareRulesData'
+        '400':
+          description: Tham số flightId hoặc fareClassId không hợp lệ (VALIDATION_FAILED).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiErrorResponse'
         '404':
-          description: Không tìm thấy chuyến bay hoặc hạng vé.
+          description: Không tìm thấy chuyến bay hoặc hạng vé (NOT_FOUND).
           content:
             application/json:
               schema:
